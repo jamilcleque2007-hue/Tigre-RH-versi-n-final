@@ -1,4 +1,5 @@
 import { Router, type Response } from 'express';
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { dataDb as adminDb } from '../hybridDb.js';
 import {
@@ -13,7 +14,7 @@ const COLLECTION = 'prospects';
 const ALLOWED_ROLES = ['Administrador', 'Formador'];
 const VIEW_ROLES = ['Administrador', 'Formador', 'Coordinador', 'Analista'];
 
-const prospectSchema = z.object({
+export const prospectSchema = z.object({
   campana: z.string().trim().min(1),
   fecha_registro: z.string().trim().min(1),
   formador_id: z.string().trim().min(1),
@@ -35,6 +36,20 @@ const prospectSchema = z.object({
   observaciones: z.string().trim().default(''),
 });
 
+const importRowsSchema = z.array(z.object({}).passthrough()).min(1).max(500);
+const normalizeKey = (value: unknown) => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+export const prospectKey = (row: Record<string, unknown>) => [
+  normalizeKey(row.campana), normalizeKey(row.ejecutivo_dni),
+  normalizeKey(row.ruc || row.dni || `${row.telefono}|${row.prospecto_nombre}`),
+].join(':');
+const keyId = (key: string) => createHash('sha256').update(key).digest('hex');
+const validateImportRows = (rows: Array<Record<string, unknown>>) => rows.map((row, index) => {
+  const parsed = prospectSchema.safeParse(row);
+  return parsed.success
+    ? { row: index + 2, data: parsed.data, key: prospectKey(parsed.data) }
+    : { row: index + 2, error: parsed.error.issues[0]?.message || 'Datos invalidos.' };
+});
+
 const sendError = (res: Response, error: unknown) => {
   console.error('Prospect request failed:', error);
   res.status(500).json({ message: 'No se pudo procesar el prospecto.' });
@@ -50,6 +65,71 @@ router.get('/', requireAuth, requireRoleOrModule(VIEW_ROLES, 'formacion:prospect
   } catch (error) {
     sendError(res, error);
   }
+});
+
+router.post('/import/preview', requireAuth, requireRole(ALLOWED_ROLES), async (req: AuthenticatedRequest, res) => {
+  const rows = importRowsSchema.safeParse(req.body?.rows);
+  if (!rows.success) { res.status(400).json({ message: 'El archivo debe contener entre 1 y 500 filas.' }); return; }
+  try {
+    const validated = validateImportRows(rows.data as Array<Record<string, unknown>>);
+    const existing: Array<Record<string, any> & { id: string }> = (await adminDb.collection(COLLECTION).get()).docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+    const existingByKey = new Map(existing.map((item) => [prospectKey(item), item]));
+    const seen = new Set<string>();
+    const preview = validated.map((item) => {
+      if ('error' in item) return { row: item.row, status: 'error', message: item.error };
+      const current = existingByKey.get(item.key);
+      if (seen.has(item.key)) return { row: item.row, status: 'duplicate', message: 'Registro repetido dentro del archivo.' };
+      seen.add(item.key);
+      if (current && !(item.data.estado === 'Venta / Alta' && current.estado !== 'Venta / Alta')) {
+        return { row: item.row, status: 'duplicate', message: 'El prospecto ya existe.' };
+      }
+      return { row: item.row, status: current ? 'update' : 'valid', message: current ? 'Se actualizará a Venta / Alta.' : '' };
+    });
+    res.json({ rows: preview, counts: {
+      valid: preview.filter((item) => item.status === 'valid').length,
+      update: preview.filter((item) => item.status === 'update').length,
+      duplicate: preview.filter((item) => item.status === 'duplicate').length,
+      error: preview.filter((item) => item.status === 'error').length,
+    } });
+  } catch (error) { sendError(res, error); }
+});
+
+router.post('/import/confirm', requireAuth, requireRole(ALLOWED_ROLES), async (req: AuthenticatedRequest, res) => {
+  const rows = importRowsSchema.safeParse(req.body?.rows);
+  if (!rows.success) { res.status(400).json({ message: 'El archivo debe contener entre 1 y 500 filas.' }); return; }
+  const validated = validateImportRows(rows.data as Array<Record<string, unknown>>);
+  const invalid = validated.filter((item) => 'error' in item);
+  if (invalid.length) { res.status(400).json({ message: 'Corrige los errores del archivo antes de confirmar.', invalid: invalid.map(({ row, error }) => ({ row, error })) }); return; }
+  try {
+    const normalized = validated.filter((item): item is typeof item & { data: z.infer<typeof prospectSchema>; key: string } => 'data' in item);
+    const uniqueRows = [...new Map(normalized.map((item) => [item.key, item])).values()];
+    const existing: Array<Record<string, any> & { id: string }> = (await adminDb.collection(COLLECTION).get()).docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+    const existingByKey = new Map(existing.map((item) => [prospectKey(item), item]));
+    const now = new Date().toISOString();
+    const counts = await adminDb.runTransaction(async (transaction) => {
+      const refs = uniqueRows.map((item) => adminDb.collection(COLLECTION).doc(existingByKey.get(item.key)?.id || `imp-${keyId(item.key)}`));
+      const snapshots = await transaction.getAll(refs);
+      const writes: Array<{ ref: typeof refs[number]; data: Record<string, unknown> }> = [];
+      let inserted = 0; let updated = 0; let skipped = 0;
+      uniqueRows.forEach((item, index) => {
+        const current = (snapshots[index].data() || existingByKey.get(item.key)) as Record<string, any> | undefined;
+        if (current && !(item.data.estado === 'Venta / Alta' && current.estado !== 'Venta / Alta')) { skipped++; return; }
+        const ref = refs[index];
+        writes.push({ ref, data: {
+          ...item.data,
+          ...(req.user!.rol === 'Formador' && { formador_id: req.user!.uid, formador_nombre: req.user!.nombre }),
+          creado_por: current?.creado_por || req.user!.uid,
+          creado_por_rol: current?.creado_por_rol || req.user!.rol,
+          created_at: current?.created_at || now,
+          updated_at: now,
+        } });
+        if (current) updated++; else inserted++;
+      });
+      transaction.setAll(writes);
+      return { inserted, updated, skipped };
+    });
+    res.json({ ...counts, invalid: 0, duplicatesInFile: normalized.length - uniqueRows.length });
+  } catch (error) { sendError(res, error); }
 });
 
 router.post('/', requireAuth, requireRole(ALLOWED_ROLES), async (req: AuthenticatedRequest, res) => {

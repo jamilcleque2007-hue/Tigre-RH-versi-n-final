@@ -4,6 +4,8 @@ import {
   BarChart3,
   BriefcaseBusiness,
   CalendarDays,
+  CheckCircle2,
+  Download,
   Filter,
   FileSpreadsheet,
   Pencil,
@@ -14,6 +16,7 @@ import {
   Trash2,
   TrendingUp,
   Users,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -31,8 +34,10 @@ import type { Participant, AttendanceRecord, Prospect, ProspectStatus, TrainingS
 import { BPO_CAMPAIGNS, normalizeCampaignName } from '../constants/campaigns';
 import {
   createProspect,
+  confirmProspectImport,
   deleteProspect,
   listProspects,
+  previewProspectImport,
   updateProspect,
 } from '../services/firebase/prospectService';
 import { isSessionAssignedTrainer } from '../utils/trainingAssignments';
@@ -165,6 +170,11 @@ export default function Prospectos({ currentUser, users, sessions, participants,
   const [editing, setEditing] = useState<Prospect | null>(null);
   const [form, setForm] = useState<ProspectForm>(() => emptyForm(currentUser));
   const [saving, setSaving] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importRows, setImportRows] = useState<Record<string, unknown>[]>([]);
+  const [importPreview, setImportPreview] = useState<Awaited<ReturnType<typeof previewProspectImport>> | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importSummary, setImportSummary] = useState<Awaited<ReturnType<typeof confirmProspectImport>> | null>(null);
   const deletedProspectIds = useRef(new Set<string>());
 
   const activeSessionsForCurrentTrainer = useMemo(
@@ -389,6 +399,49 @@ export default function Prospectos({ currentUser, users, sessions, participants,
     XLSX.writeFile(workbook, `prospectos-${peruDate()}.xlsx`);
   };
 
+  const importColumns: Array<keyof ProspectForm> = [
+    'campana', 'fecha_registro', 'formador_id', 'formador_nombre', 'training_session_id', 'training_session_code',
+    'ejecutivo_nombre', 'ejecutivo_dni', 'ejecutivo_inconcert', 'prospecto_nombre', 'ruc', 'dni', 'telefono', 'correo',
+    'producto_interes', 'lineas_adicionales', 'cantidad_productos', 'estado', 'observaciones',
+  ];
+  const downloadImportTemplate = () => {
+    const sheet = XLSX.utils.aoa_to_sheet([importColumns, []]);
+    sheet['!cols'] = importColumns.map((key) => ({ wch: Math.max(18, key.length + 3) }));
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, sheet, 'Prospectos');
+    XLSX.writeFile(book, 'plantilla-prospectos.xlsx');
+  };
+  const handleImportFile = async (file?: File) => {
+    if (!file) return;
+    setImportBusy(true); setError(''); setImportSummary(null); setImportPreview(null);
+    try {
+      const book = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
+      const sheet = book.Sheets[book.SheetNames[0]];
+      if (!sheet) throw new Error('El Excel no contiene una hoja de datos.');
+      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '', raw: false });
+      if (!rows.length) throw new Error('La hoja no contiene registros.');
+      const normalized = rows.map((row) => Object.fromEntries(importColumns.map((key) => [key, row[key] ?? ''])));
+      const preview = await previewProspectImport(normalized);
+      setImportRows(normalized); setImportPreview(preview);
+    } catch (importError) {
+      setError(`No se pudo revisar el Excel: ${importError instanceof Error ? importError.message : 'Error desconocido'}`);
+    } finally { setImportBusy(false); }
+  };
+  const handleConfirmImport = async () => {
+    if (!importPreview || !importRows.length) return;
+    const eligible = importRows.filter((_, index) => ['valid', 'update'].includes(importPreview.rows[index]?.status));
+    if (!eligible.length) return;
+    setImportBusy(true);
+    try {
+      const summary = await confirmProspectImport(eligible);
+      setImportSummary(summary);
+      await loadProspects();
+      setImportPreview(null); setImportRows([]);
+    } catch (importError) {
+      setError(`No se pudo importar el Excel: ${importError instanceof Error ? importError.message : 'Error desconocido'}`);
+    } finally { setImportBusy(false); }
+  };
+
   const handleSave = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!form.formador_id || !form.ejecutivo_nombre.trim() || !form.ejecutivo_dni.trim() || !form.prospecto_nombre.trim() || !form.telefono.trim() || !form.producto_interes.trim()) {
@@ -436,6 +489,11 @@ export default function Prospectos({ currentUser, users, sessions, participants,
           {canExport && (
             <button type="button" onClick={handleExport} className="inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-white px-4 py-3 text-sm font-bold text-emerald-700 shadow-sm hover:bg-emerald-50">
               <FileSpreadsheet className="h-4 w-4" /> Descargar Excel
+            </button>
+          )}
+          {['Administrador', 'Formador'].includes(currentUser.rol) && (
+            <button type="button" onClick={() => { setShowImportModal(true); setImportSummary(null); setImportPreview(null); }} className="inline-flex items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-white px-4 py-3 text-sm font-bold text-indigo-700 shadow-sm hover:bg-indigo-50">
+              <Upload className="h-4 w-4" /> Importar Excel
             </button>
           )}
           <button type="button" onClick={openCreate} className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-fuchsia-600 to-indigo-600 px-4 py-3 text-sm font-bold text-white shadow-sm hover:brightness-105">
@@ -566,6 +624,21 @@ export default function Prospectos({ currentUser, users, sessions, participants,
             </div>
             <div className="flex justify-end gap-2 border-t border-slate-100 bg-slate-50 px-5 py-4"><button type="button" onClick={() => setShowModal(false)} className="rounded-xl px-4 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-200">Cancelar</button><button type="submit" disabled={saving} className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-60">{saving ? 'Guardando...' : 'Guardar prospecto'}</button></div>
           </form>
+        </div>
+      )}
+      {showImportModal && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm">
+          <section className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <header className="flex items-center justify-between border-b border-slate-100 px-5 py-4"><div><h2 className="text-lg font-black text-slate-900">Importar prospectos</h2><p className="text-xs text-slate-500">Carga prospectos y ventas con los campos del registro habitual.</p></div><button type="button" title="Cerrar" onClick={() => setShowImportModal(false)} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><X className="h-5 w-5" /></button></header>
+            <div className="space-y-4 overflow-auto p-5">
+              {error && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{error}</div>}
+              {importSummary ? <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900"><p className="flex items-center gap-2 font-bold"><CheckCircle2 className="h-5 w-5" /> Importación finalizada</p><p className="mt-2">Nuevos: {importSummary.inserted} · Actualizados a venta: {importSummary.updated} · Omitidos por duplicidad: {importSummary.skipped + importSummary.duplicatesInFile}</p></div> : <>
+                <div className="flex flex-wrap items-center gap-3"><button type="button" onClick={downloadImportTemplate} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50"><Download className="h-4 w-4" /> Descargar plantilla</button><label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-bold text-white hover:bg-indigo-700"><Upload className="h-4 w-4" />{importBusy ? 'Revisando...' : 'Seleccionar Excel'}<input type="file" accept=".xlsx,.xls" className="hidden" disabled={importBusy} onChange={(event) => void handleImportFile(event.target.files?.[0])} /></label><span className="text-xs text-slate-500">Hasta 500 registros por carga.</span></div>
+                {importPreview && <><div className="flex flex-wrap gap-2 text-xs font-bold"><span className="rounded-full bg-emerald-50 px-3 py-1 text-emerald-700">Válidos: {importPreview.counts.valid}</span><span className="rounded-full bg-blue-50 px-3 py-1 text-blue-700">Actualizan venta: {importPreview.counts.update}</span><span className="rounded-full bg-amber-50 px-3 py-1 text-amber-700">Duplicados: {importPreview.counts.duplicate}</span><span className="rounded-full bg-rose-50 px-3 py-1 text-rose-700">Errores: {importPreview.counts.error}</span></div><div className="max-h-[45vh] overflow-auto rounded-xl border border-slate-200"><table className="w-full text-left text-xs"><thead className="sticky top-0 bg-slate-50 text-slate-500"><tr><th className="p-3">Fila</th><th className="p-3">Prospecto</th><th className="p-3">Ejecutivo</th><th className="p-3">Estado</th><th className="p-3">Resultado</th></tr></thead><tbody>{importPreview.rows.map((row, index) => <tr key={row.row} className="border-t border-slate-100"><td className="p-3">{row.row}</td><td className="p-3">{String(importRows[index]?.prospecto_nombre || '')}</td><td className="p-3">{String(importRows[index]?.ejecutivo_nombre || '')}</td><td className="p-3">{String(importRows[index]?.estado || '')}</td><td className="p-3"><span className={row.status === 'error' ? 'text-rose-700' : row.status === 'duplicate' ? 'text-amber-700' : 'text-emerald-700'}>{row.status === 'valid' ? 'Válido' : row.status === 'update' ? 'Actualiza venta' : row.status === 'duplicate' ? 'Duplicado' : 'Error'}{row.message ? ` · ${row.message}` : ''}</span></td></tr>)}</tbody></table></div></>}
+              </>}
+            </div>
+            <footer className="flex justify-end gap-2 border-t border-slate-100 bg-slate-50 px-5 py-4"><button type="button" onClick={() => setShowImportModal(false)} className="rounded-lg px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-200">{importSummary ? 'Cerrar' : 'Cancelar'}</button>{!importSummary && <button type="button" disabled={!importPreview || importBusy || importPreview.counts.valid + importPreview.counts.update === 0} onClick={() => void handleConfirmImport()} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{importBusy ? 'Importando...' : `Confirmar importación (${(importPreview?.counts.valid || 0) + (importPreview?.counts.update || 0)})`}</button>}</footer>
+          </section>
         </div>
       )}
     </div>

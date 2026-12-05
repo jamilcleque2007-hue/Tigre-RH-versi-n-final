@@ -27,6 +27,16 @@ type ProspectInput = Omit<Prospect, 'id' | 'creado_por' | 'creado_por_rol' | 'cr
 export const listProspects = async () =>
   (await request<{ prospects: Prospect[] }>('/api/prospects')).prospects;
 
+export const previewProspectImport = (rows: Record<string, unknown>[]) =>
+  request<{ rows: Array<{ row: number; status: 'valid' | 'update' | 'duplicate' | 'error'; message: string }>; counts: { valid: number; update: number; duplicate: number; error: number } }>('/api/prospects/import/preview', {
+    method: 'POST', body: JSON.stringify({ rows }),
+  });
+
+export const confirmProspectImport = (rows: Record<string, unknown>[]) =>
+  request<{ inserted: number; updated: number; skipped: number; invalid: number; duplicatesInFile: number }>('/api/prospects/import/confirm', {
+    method: 'POST', body: JSON.stringify({ rows }),
+  });
+
 export const createProspect = (prospect: ProspectInput) =>
   request<{ prospect: Prospect }>('/api/prospects', {
     method: 'POST',
