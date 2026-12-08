@@ -2,6 +2,13 @@ import type { Prospect, TrainingSession, Participant, AttendanceRecord } from '.
 import { normalizeCampaignName } from '../constants/campaigns';
 export const campaignKey = (value: string) => normalizeCampaignName(value.trim()).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\bempresas\b/g, '').replace(/[^a-z0-9]/g, '');
 const present = (value: string) => ['asistio', 'tardanza'].includes(value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim());
+
+export const prospectSoldQuantity = (prospect: Pick<Prospect, 'estado' | 'cantidad_productos'>) => {
+  const status = (prospect.estado || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]/g, '');
+  if (!['venta', 'alta', 'ventaalta'].includes(status)) return 0;
+  const quantity = Number(prospect.cantidad_productos);
+  return Number.isFinite(quantity) && quantity > 0 ? quantity : 1;
+};
 export const prospectComparison = (
   prospects: Prospect[], sessions: TrainingSession[], participants: Participant[], attendance: AttendanceRecord[],
   from = '', to = '',
@@ -30,7 +37,7 @@ export const prospectComparison = (
     const row = group(prospect.campana, session?.generation_code || session?.nombre_generacion || prospect.training_session_code || '', prospect.fecha_registro.slice(0, 10));
     const id = identity(prospect.ejecutivo_dni || '', prospect.ejecutivo_inconcert || prospect.ejecutivo_nombre);
     if (!row.Postulantes.has(id) && !row.Ejecutivos.has(id)) row.SinEtapa.add(id);
-    if (['venta', 'alta', 'ventaalta'].includes(prospect.estado.toLowerCase().replace(/[^a-z]/g, ''))) row.Ventas++;
+    row.Ventas += prospectSoldQuantity(prospect);
   }
   return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name)).map((row) => ({
     name: row.name, 'Postulantes/Ejecutivos': new Set([...row.Postulantes, ...row.Ejecutivos, ...row.SinEtapa]).size, 'Sin etapa acreditada': row.SinEtapa.size, 'Postulantes aptos D5': row.Postulantes.size, 'Ejecutivos OJT': row.Ejecutivos.size, 'Ventas realizadas': row.Ventas,
