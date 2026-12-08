@@ -326,17 +326,17 @@ export default function Prospectos({ currentUser, users, sessions, participants,
 
   const handleTrainerChange = (trainerId: string) => {
     const trainer = trainers.find((item) => item.id === trainerId);
-    setForm((previous) => ({
-      ...previous,
-      formador_id: trainerId,
-      formador_nombre: trainer?.nombre || '',
-      training_session_id: previous.training_session_id && sessions.some((session) => session.id === previous.training_session_id && session.formador_id === trainerId)
-        ? previous.training_session_id
-        : '',
-      training_session_code: previous.training_session_id && sessions.some((session) => session.id === previous.training_session_id && session.formador_id === trainerId)
-        ? previous.training_session_code
-        : '',
-    }));
+    setForm((previous) => {
+      const keepSession = previous.training_session_id && sessions.some((session) =>
+        session.id === previous.training_session_id && isSessionAssignedTrainer(session, trainerId));
+      return {
+        ...previous,
+        formador_id: trainerId,
+        formador_nombre: trainer?.nombre || '',
+        training_session_id: keepSession ? previous.training_session_id : '',
+        training_session_code: keepSession ? previous.training_session_code : '',
+      };
+    });
   };
 
   const handleSessionChange = (sessionId: string) => {
@@ -349,13 +349,9 @@ export default function Prospectos({ currentUser, users, sessions, participants,
   };
 
   const formSessionOptions = useMemo(() => sessions
-    .filter((session) => normalizedKey(session.campaña) === normalizedKey(form.campana))
+    .filter((session) => campaignKey(session.campaña) === campaignKey(form.campana))
     .filter((session) => currentUser.rol !== 'Formador' || editing || isActiveProspectSession(session))
-    .filter((session) => !form.formador_id || (
-      currentUser.rol === 'Formador'
-        ? isSessionAssignedTrainer(session, form.formador_id)
-        : session.formador_id === form.formador_id
-    ))
+    .filter((session) => !form.formador_id || isSessionAssignedTrainer(session, form.formador_id))
     .sort((a, b) => b.fecha_inicio.localeCompare(a.fecha_inicio)), [sessions, form.campana, form.formador_id, currentUser.rol, editing]);
 
   const clearFilters = () => {
