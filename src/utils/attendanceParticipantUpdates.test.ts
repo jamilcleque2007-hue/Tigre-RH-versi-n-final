@@ -150,6 +150,28 @@ test('document correction and affected routes use existing records atomically', 
         assert.equal(store.participants.get('p')!.dni, '12345678');
       }
     });
+    await t.test('recruiters can save only personal details from visible trainings', async () => {
+      reset();
+      const route = '/participants/:id/details';
+      const original = structuredClone(store.participants.get('p'));
+      const details = {
+        training_session_id: 's', nombres: 'Nombre corregido', apellidos: '',
+        celular: '', correo: '', puesto: '', fuente_reclutamiento: '',
+      };
+      const saveDetails = (body: Data, viewOnly: string[] = []) =>
+        invoke(operationRoutes, route, 'put', body, 'Reclutador', 'other', viewOnly);
+      assert.equal((await saveDetails(details)).code, 200);
+      assert.deepEqual(store.participants.get('p'), { ...original, ...details });
+
+      const saved = structuredClone(store.participants.get('p'));
+      assert.equal((await saveDetails({ ...details, estado_final: 'Alta confirmada' })).code, 400);
+      assert.equal((await saveDetails({ ...details, dni: '00130365' })).code, 400);
+      assert.equal((await saveDetails({ ...details, training_session_id: 'unrelated' })).code, 403);
+      assert.equal((await saveDetails(details, ['formacion:asistencia'])).code, 403);
+      store.sessions.get('s')!.campaña = 'Equifax';
+      assert.equal((await saveDetails(details)).code, 403);
+      assert.deepEqual(store.participants.get('p'), saved);
+    });
     await t.test('creation persists full campaign schedule with only five initial attendance rows', async () => {
       for (const campaña of ['Entel Empresas RUC 10', 'Entel Empresas RUC 20', 'Culqi', 'GPON', 'Equifax']) {
         reset();

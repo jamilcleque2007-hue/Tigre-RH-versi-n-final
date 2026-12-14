@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { adminStorage } from '../firebaseAdmin.js';
 import { dataDb as adminDb, DELETE_FIELD } from '../hybridDb.js';
 import { updateParticipantDocument } from '../services/participantDocumentService.js';
-import { hasCampaignOjt, isInitialOnlyCampaign, isDayFiveSurveyEligible } from '../services/trainingSchedule.js';
+import { hasCampaignOjt, isInitialOnlyCampaign, isDayFiveSurveyEligible, isHiddenFormationCampaign } from '../services/trainingSchedule.js';
 import { isAttendanceMinutesOpen, peruAttendanceMinutes, isOperationalOjtClosed } from '../services/attendancePolicy.js';
 import { ensureDayFiveOjtSurvey, ensureOperationsSurvey } from '../services/surveyAutomationService.js';
 import {
@@ -21,6 +21,17 @@ import {
 
 const router = Router();
 const recordSchema = z.object({ id: z.string().min(1), training_session_id: z.string().min(1) }).passthrough();
+const participantDetailsSchema = z.object({
+  training_session_id: z.string().min(1),
+  nombres: z.string().trim(),
+  apellidos: z.string().trim(),
+  celular: z.string().trim(),
+  correo: z.string().trim(),
+  puesto: z.string().trim(),
+  fuente_reclutamiento: z.string().trim(),
+  coordinador: z.string().trim().optional(),
+  ciudad: z.string().trim().optional(),
+}).strict();
 const attendanceBatchSchema = z.object({
   records: z.array(recordSchema.extend({ turno: z.enum(['AM', 'PM']).optional() })).min(1).max(1000),
 });
@@ -537,6 +548,43 @@ router.put(
       await ensureOperationsSurvey({ id: parsed.data.training_session_id, ...sessionData }, req.params.id, req.user!.uid);
     }
     res.json({ ok: true });
+  },
+);
+
+router.put(
+  '/participants/:id/details',
+  requireAuth,
+  requireRole(['Reclutador']),
+  async (req: AuthenticatedRequest, res: Response) => {
+    if (req.user!.module_view_only.includes('formacion:asistencia')) {
+      res.status(403).json({ message: 'Este apartado es de solo vista.' });
+      return;
+    }
+    const parsed = participantDetailsSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ message: 'Los datos del postulante no son válidos.' });
+      return;
+    }
+    const { training_session_id: sessionId, ...details } = parsed.data;
+    const participantRef = adminDb.collection('participants').doc(req.params.id);
+    try {
+      const saved = await adminDb.runTransaction(async (transaction) => {
+        const session = await transaction.get(adminDb.collection('sessions').doc(sessionId));
+        if (!session.exists || isHiddenFormationCampaign(session.data()?.campaña)) return false;
+        const participant = await transaction.get(participantRef);
+        if (!participant.exists || participant.data()?.training_session_id !== sessionId) return false;
+        transaction.set(participantRef, details, { merge: true });
+        return true;
+      });
+      if (!saved) {
+        res.status(403).json({ message: 'No puedes modificar este participante.' });
+        return;
+      }
+      res.json({ ok: true });
+    } catch (error) {
+      console.error('Error updating participant details:', error);
+      res.status(500).json({ message: 'No se pudieron guardar los datos del postulante.' });
+    }
   },
 );
 

@@ -102,6 +102,7 @@ import {
   persistAttendanceBatch,
   persistConfirmation,
   persistParticipant,
+  persistRecruiterParticipantDetails,
   persistReopenRequest,
 } from './services/operationService';
 import { createSurveyRemote, getSurveyProgressRemote, updateSurveyLinkAssignmentsRemote, updateSurveyStatusRemote } from './services/surveyService';
@@ -1561,7 +1562,7 @@ export default function App() {
     );
   };
 
-  const handleUpdateParticipantDetails = async (updatedParticipant: Participant) => {
+  const handleUpdateParticipantDetails = async (updatedParticipant: Participant, personalDataOnly = false) => {
     const previous = participantsRef.current.find((participant) => participant.id === updatedParticipant.id);
     const mergedParticipant: Participant = {
       ...(previous || updatedParticipant),
@@ -1576,7 +1577,11 @@ export default function App() {
 
     participantSavePending.current = true;
     try {
-      await persistParticipant(mergedParticipant);
+      if (activeUser?.rol === 'Reclutador' && personalDataOnly && previous && String(previous.dni) === String(mergedParticipant.dni)) {
+        await persistRecruiterParticipantDetails(mergedParticipant);
+      } else {
+        await persistParticipant(mergedParticipant);
+      }
       setParticipants((current) =>
         current.map((participant) => participant.id === mergedParticipant.id ? { ...participant, ...mergedParticipant } : participant));
       if (previous?.dni !== mergedParticipant.dni) {

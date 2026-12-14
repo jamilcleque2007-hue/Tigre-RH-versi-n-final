@@ -76,7 +76,7 @@ interface AttendanceControlProps {
     evaluationScore?: number,
     evaluationObservation?: string,
   ) => void;
-  onUpdateParticipantDetails?: (participant: Participant) => void | Promise<void>;
+  onUpdateParticipantDetails?: (participant: Participant, personalDataOnly?: boolean) => void | Promise<void>;
   onDeleteParticipant?: (participantId: string) => void;
   onGoBack: () => void;
   onAttemptLockedEdit?: (sessionName: string, campaign: string, day: number) => void;
@@ -442,7 +442,7 @@ export default function AttendanceControl({
       cv_uploaded_by: editingParticipant.cv_uploaded_by || currentParticipant.cv_uploaded_by,
     };
     try {
-      await onUpdateParticipantDetails(nextParticipant);
+      await onUpdateParticipantDetails(nextParticipant, true);
       setEditingParticipant(null);
     } catch (error) {
       console.error('Error saving participant details:', error);
