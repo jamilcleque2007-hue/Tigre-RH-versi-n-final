@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { attendanceShiftId, attendanceShiftView, dailyAttendance, dropoutShiftCounts, shiftAttendanceColumns } from './attendanceShifts';
+import { attendanceShiftId, attendanceShiftView, dailyAttendance, dayOneShiftAttendanceCounts, dropoutShiftCounts, shiftAttendanceColumns } from './attendanceShifts';
 import { matchesSurveyResponseFilters } from './surveyFilters';
 import { isDayFiveSurveyEligible } from '../../backend/src/services/trainingSchedule';
 import type { AttendanceRecord } from '../types';
@@ -26,6 +26,18 @@ test('first dropout is counted once by day and shift, preserving unknown histori
     { ...mark('old', undefined, 'Desistió'), participant_id: 'q' },
     { ...mark('afternoon', 'PM', 'Desistió'), participant_id: 'r' }];
   assert.deepEqual(dropoutShiftCounts(records).map(r => r.cantidad), [1, 1, 1]);
+});
+test('D1 attendance counts each person once per marked shift', () => {
+  const records = [
+    ...[mark('am', 'AM'), mark('am-duplicate', 'AM'), mark('pm', 'PM', 'Tardanza')].map((record) => ({ ...record, dia: 1 })),
+    { ...mark('absence', 'PM', 'Faltó'), dia: 1, participant_id: 'q' },
+    { ...mark('daily'), dia: 1, participant_id: 'r' },
+    { ...mark('later', 'PM'), participant_id: 't' },
+  ];
+  assert.deepEqual(dayOneShiftAttendanceCounts(records), [
+    { name: 'Turno AM', cantidad: 1 },
+    { name: 'Turno PM', cantidad: 1 },
+  ]);
 });
 test('exports use only ten shift columns, with timestamp and origin inside each cell', () => {
   const result = shiftAttendanceColumns([mark('old', undefined, 'Feriado'), mark('am', 'AM'), mark('pm', 'PM', 'Faltó')], 's', 'p');

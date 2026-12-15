@@ -88,3 +88,16 @@ export const dropoutShiftCounts = (records: AttendanceRecord[]) => {
     name, cantidad: [...first.values()].filter((r) => (r.turno || 'Sin turno registrado') === name).length,
   }));
 };
+
+export const dayOneShiftAttendanceCounts = (records: AttendanceRecord[]) => {
+  const peopleByShift = { AM: new Set<string>(), PM: new Set<string>() };
+  for (const record of records) {
+    if (Number(record.dia) !== 1 || (record.turno !== 'AM' && record.turno !== 'PM')) continue;
+    if (record.estado_asistencia !== 'Asistió' && record.estado_asistencia !== 'Tardanza') continue;
+    peopleByShift[record.turno].add(JSON.stringify([record.training_session_id, record.participant_id]));
+  }
+  return (['AM', 'PM'] as const).map((turno) => ({
+    name: `Turno ${turno}`,
+    cantidad: peopleByShift[turno].size,
+  }));
+};

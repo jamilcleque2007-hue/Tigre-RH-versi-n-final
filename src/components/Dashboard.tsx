@@ -5,7 +5,7 @@
 import { isToolsDropout } from '../../backend/src/services/attendancePolicy';
 
 import { calculatePhaseMetrics, getSessionFinalTrainingDay } from '../../backend/src/services/trainingPhaseMetrics';
-import { dropoutShiftCounts } from '../utils/attendanceShifts';
+import { dayOneShiftAttendanceCounts } from '../utils/attendanceShifts';
 import { dropoutsByProfile, dayOneAttendanceByProfile } from '../utils/dropoutsByProfile';
 import React, { useState, useMemo } from 'react';
 import {
@@ -212,7 +212,7 @@ export default function Dashboard({
     return attendance.filter(a => filteredParticipantIds.has(a.participant_id));
   }, [attendance, filteredParticipantIds]);
 
-  const shiftDropouts = useMemo(() => dropoutShiftCounts(filteredAttendance), [filteredAttendance]);
+  const dayOneShiftAttendance = useMemo(() => dayOneShiftAttendanceCounts(filteredAttendance), [filteredAttendance]);
   const dayOneProfiles = useMemo(
     () => dayOneAttendanceByProfile(filteredParticipants, filteredAttendance),
     [filteredParticipants, filteredAttendance],
@@ -746,17 +746,21 @@ export default function Dashboard({
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-      <div className="glass-card rounded-2xl p-5 min-w-0">
-        <h3 className="text-slate-800 font-bold text-base mb-4">Deserciones por turno</h3>
+      <div id="asistencia-por-turno" className="glass-card rounded-2xl p-5 min-w-0">
+        <h3 className="text-slate-800 font-bold text-base mb-4">Asistencia D1 por turno</h3>
         <ResponsiveContainer width="100%" height={320}>
-          <BarChart data={shiftDropouts} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
+          <BarChart data={dayOneShiftAttendance} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
             <CartesianGrid strokeDasharray="3 3" vertical={false} />
-            <XAxis dataKey="name" fontSize={12} /><YAxis allowDecimals={false} />
-            <Tooltip /><Bar dataKey="cantidad" name="Participantes" fill="#6366f1" radius={[4,4,0,0]} />
+            <XAxis dataKey="name" fontSize={12} />
+            <YAxis allowDecimals={false} domain={[0, Math.max(1, filteredParticipants.length)]} />
+            <Tooltip />
+            <Bar dataKey="cantidad" name="Asistieron" fill="#6366f1" radius={[4,4,0,0]} />
           </BarChart>
         </ResponsiveContainer>
         <div className="flex flex-wrap gap-6 mt-2 text-xs text-slate-600">
-          {shiftDropouts.map((item) => <span key={item.name}>{item.name}: <b>{item.cantidad}</b></span>)}
+          {dayOneShiftAttendance.map((item) => (
+            <span key={item.name}>{item.name} · <b>{item.cantidad} de {filteredParticipants.length}</b> convocados asistieron</span>
+          ))}
         </div>
       </div>
       <div className="glass-card rounded-2xl p-5 min-w-0">
