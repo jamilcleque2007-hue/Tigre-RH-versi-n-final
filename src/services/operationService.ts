@@ -98,11 +98,13 @@ export const persistConfirmation = (confirmation: OperationConfirmation) =>
 export const persistParticipant = (participant: Participant) =>
   save(`/api/operations/participants/${participant.id}`, participant);
 
-export const persistRecruiterParticipantDetails = ({
-  id, training_session_id, nombres, apellidos, celular, correo, puesto, fuente_reclutamiento, coordinador, ciudad,
-}: Participant) =>
-  save(`/api/operations/participants/${id}/details`, {
+export const persistRecruiterParticipantDetails = (
+  { id, training_session_id, dni, nombres, apellidos, celular, correo, puesto, fuente_reclutamiento, coordinador, ciudad }: Participant,
+  documentChanged: boolean,
+) =>
+  save<{ ok: true; participant: Participant }>(`/api/operations/participants/${id}/details`, {
     training_session_id, nombres, apellidos, celular, correo, puesto, fuente_reclutamiento, coordinador, ciudad,
+    ...(documentChanged ? { dni } : {}),
   });
 
 export const uploadParticipantCvRemote = async (

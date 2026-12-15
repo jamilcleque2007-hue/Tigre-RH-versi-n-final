@@ -76,7 +76,7 @@ interface AttendanceControlProps {
     evaluationScore?: number,
     evaluationObservation?: string,
   ) => void;
-  onUpdateParticipantDetails?: (participant: Participant, personalDataOnly?: boolean) => void | Promise<void>;
+  onUpdateParticipantDetails?: (participant: Participant, edit?: { documentChanged: boolean }) => void | Promise<void>;
   onDeleteParticipant?: (participantId: string) => void;
   onGoBack: () => void;
   onAttemptLockedEdit?: (sessionName: string, campaign: string, day: number) => void;
@@ -396,15 +396,15 @@ export default function AttendanceControl({
     setSelectedCvFile(null);
     setEditingParticipant(part);
     setParticipantDraft({
-      dni: String(part.dni || ''),
-      nombres: part.nombres || '',
-      apellidos: part.apellidos || '',
-      celular: part.celular || '',
-      correo: part.correo || '',
-      puesto: part.puesto || '',
-      fuente_reclutamiento: part.fuente_reclutamiento || '',
-      coordinador: part.coordinador || '',
-      ciudad: part.ciudad || ''
+      dni: String(part.dni ?? ''),
+      nombres: String(part.nombres ?? ''),
+      apellidos: String(part.apellidos ?? ''),
+      celular: String(part.celular ?? ''),
+      correo: String(part.correo ?? ''),
+      puesto: String(part.puesto ?? ''),
+      fuente_reclutamiento: String(part.fuente_reclutamiento ?? ''),
+      coordinador: String(part.coordinador ?? ''),
+      ciudad: String(part.ciudad ?? '')
     });
   };
 
@@ -413,7 +413,8 @@ export default function AttendanceControl({
     if (isUploadingCv) return;
     const currentParticipant = participants.find((item) => item.id === editingParticipant.id) || editingParticipant;
     const dni = participantDraft.dni.trim();
-    if (canEditDocument && dni !== String(currentParticipant.dni)) {
+    const documentChanged = canEditDocument && dni !== String(editingParticipant.dni ?? '').trim();
+    if (documentChanged) {
       if (!/^\d{8,15}$/.test(dni)) {
         alert('Ingresa un DNI o CE valido de 8 a 15 digitos.');
         return;
@@ -426,7 +427,7 @@ export default function AttendanceControl({
     }
     const nextParticipant: Participant = {
       ...currentParticipant,
-      dni: canEditDocument ? dni : currentParticipant.dni,
+      dni: documentChanged ? dni : currentParticipant.dni,
       nombres: participantDraft.nombres.trim(),
       apellidos: participantDraft.apellidos.trim(),
       celular: participantDraft.celular.trim(),
@@ -442,7 +443,7 @@ export default function AttendanceControl({
       cv_uploaded_by: editingParticipant.cv_uploaded_by || currentParticipant.cv_uploaded_by,
     };
     try {
-      await onUpdateParticipantDetails(nextParticipant, true);
+      await onUpdateParticipantDetails(nextParticipant, { documentChanged });
       setEditingParticipant(null);
     } catch (error) {
       console.error('Error saving participant details:', error);

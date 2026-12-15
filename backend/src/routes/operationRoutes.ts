@@ -4,8 +4,8 @@ import { planShiftContinuations, shiftId } from '../services/attendanceShiftPoli
 import { z } from 'zod';
 import { adminStorage } from '../firebaseAdmin.js';
 import { dataDb as adminDb, DELETE_FIELD } from '../hybridDb.js';
-import { updateParticipantDocument } from '../services/participantDocumentService.js';
-import { hasCampaignOjt, isInitialOnlyCampaign, isDayFiveSurveyEligible, isHiddenFormationCampaign } from '../services/trainingSchedule.js';
+import { saveParticipantDetails } from '../services/participantDocumentService.js';
+import { hasCampaignOjt, isInitialOnlyCampaign, isDayFiveSurveyEligible } from '../services/trainingSchedule.js';
 import { isAttendanceMinutesOpen, peruAttendanceMinutes, isOperationalOjtClosed } from '../services/attendancePolicy.js';
 import { ensureDayFiveOjtSurvey, ensureOperationsSurvey } from '../services/surveyAutomationService.js';
 import {
@@ -22,16 +22,18 @@ import {
 const router = Router();
 const recordSchema = z.object({ id: z.string().min(1), training_session_id: z.string().min(1) }).passthrough();
 const participantDetailsSchema = z.object({
-  training_session_id: z.string().min(1),
-  nombres: z.string().trim(),
-  apellidos: z.string().trim(),
-  celular: z.string().trim(),
-  correo: z.string().trim(),
-  puesto: z.string().trim(),
-  fuente_reclutamiento: z.string().trim(),
+  dni: z.union([z.string(), z.number()]).optional(),
+  nombres: z.string().trim().optional(),
+  apellidos: z.string().trim().optional(),
+  celular: z.string().trim().optional(),
+  correo: z.string().trim().optional(),
+  puesto: z.string().trim().optional(),
+  fuente_reclutamiento: z.string().trim().optional(),
   coordinador: z.string().trim().optional(),
   ciudad: z.string().trim().optional(),
-}).strict();
+  training_session_id: z.string().min(1),
+});
+const strictParticipantDetailsSchema = participantDetailsSchema.strict();
 const attendanceBatchSchema = z.object({
   records: z.array(recordSchema.extend({ turno: z.enum(['AM', 'PM']).optional() })).min(1).max(1000),
 });
@@ -551,41 +553,32 @@ router.put(
   },
 );
 
+const saveRecruiterDetails = async (req: AuthenticatedRequest, res: Response, legacy = false) => {
+  if (req.user!.module_view_only.includes('formacion:asistencia')) {
+    res.status(403).json({ message: 'Este apartado es de solo vista.' });
+    return;
+  }
+  // Older clients send the full participant. Only the editor's fields may be persisted.
+  const parsed = (legacy ? participantDetailsSchema : strictParticipantDetailsSchema).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ message: 'Los datos del postulante no son válidos.' });
+    return;
+  }
+  try {
+    const participant = await saveParticipantDetails(req.params.id, parsed.data, req.user!);
+    res.json({ ok: true, participant });
+  } catch (error) {
+    const failure = error as Error & { status?: number };
+    if (!failure.status) console.error('Error updating participant details:', error);
+    res.status(failure.status || 500).json({ message: failure.status ? failure.message : 'No se pudieron guardar los datos del postulante.' });
+  }
+};
+
 router.put(
   '/participants/:id/details',
   requireAuth,
   requireRole(['Reclutador']),
-  async (req: AuthenticatedRequest, res: Response) => {
-    if (req.user!.module_view_only.includes('formacion:asistencia')) {
-      res.status(403).json({ message: 'Este apartado es de solo vista.' });
-      return;
-    }
-    const parsed = participantDetailsSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ message: 'Los datos del postulante no son válidos.' });
-      return;
-    }
-    const { training_session_id: sessionId, ...details } = parsed.data;
-    const participantRef = adminDb.collection('participants').doc(req.params.id);
-    try {
-      const saved = await adminDb.runTransaction(async (transaction) => {
-        const session = await transaction.get(adminDb.collection('sessions').doc(sessionId));
-        if (!session.exists || isHiddenFormationCampaign(session.data()?.campaña)) return false;
-        const participant = await transaction.get(participantRef);
-        if (!participant.exists || participant.data()?.training_session_id !== sessionId) return false;
-        transaction.set(participantRef, details, { merge: true });
-        return true;
-      });
-      if (!saved) {
-        res.status(403).json({ message: 'No puedes modificar este participante.' });
-        return;
-      }
-      res.json({ ok: true });
-    } catch (error) {
-      console.error('Error updating participant details:', error);
-      res.status(500).json({ message: 'No se pudieron guardar los datos del postulante.' });
-    }
-  },
+  (req: AuthenticatedRequest, res: Response) => saveRecruiterDetails(req, res),
 );
 
 router.put(
@@ -593,6 +586,10 @@ router.put(
   requireAuth,
   requireRole(['Administrador', 'Analista', 'Formador', 'Reclutador', 'Coordinador']),
   async (req: AuthenticatedRequest, res: Response) => {
+    if (req.user!.rol === 'Reclutador') {
+      await saveRecruiterDetails(req, res, true);
+      return;
+    }
     const parsed = recordSchema.safeParse({ ...req.body, id: req.params.id });
     if (!parsed.success || !(await ownsSession(req, parsed.data.training_session_id))) {
       res.status(403).json({ message: 'No puedes modificar este participante.' });
@@ -601,7 +598,7 @@ router.put(
     const currentParticipant = await adminDb.collection('participants').doc(req.params.id).get();
     const currentData = currentParticipant.data();
     if (currentParticipant.exists && parsed.data.dni !== undefined && String(parsed.data.dni).trim() !== String(currentData.dni ?? '').trim()) {
-      if (!['Administrador', 'Reclutador', 'Coordinador'].includes(req.user!.rol) ||
+      if (!['Administrador', 'Coordinador'].includes(req.user!.rol) ||
         req.user!.module_view_only.includes('formacion:asistencia')) {
         res.status(403).json({ message: 'No tienes permiso para corregir el documento del postulante.' });
         return;
@@ -611,7 +608,7 @@ router.put(
         return;
       }
       try {
-        const participant = await updateParticipantDocument(req.params.id, parsed.data, req.user!);
+        const participant = await saveParticipantDetails(req.params.id, parsed.data, req.user!);
         res.json({ ok: true, participant });
       } catch (error) {
         const failure = error as Error & { status?: number };

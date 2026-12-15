@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createRequire } from 'node:module';
 import { dataDb } from '../../backend/src/hybridDb';
-import { updateParticipantDocument } from '../../backend/src/services/participantDocumentService';
+import { saveParticipantDetails } from '../../backend/src/services/participantDocumentService';
 import { getScheduledTrainingDays, hasCampaignOjt, isBusinessDate, isInitialAttendanceComplete } from '../../backend/src/services/trainingSchedule';
 import { getBusinessDayDate } from './trainingDays';
 
@@ -93,7 +93,7 @@ test('document correction and affected routes use existing records atomically', 
     reset();
     const originalAttendance = structuredClone([...store.attendance.values()]);
     const originalModules = structuredClone([...store.ojt_modules.values()]);
-    await updateParticipantDocument('p', change, actor);
+    await saveParticipantDetails('p', change, actor);
     assert.equal(store.participants.size, 1);
     assert.equal(store.participants.get('p')!.dni, '00130365');
     assert.equal(store.participants.get('p')!.evaluacion_nota, 18);
@@ -110,15 +110,15 @@ test('document correction and affected routes use existing records atomically', 
   });
   await t.test('invalid, duplicate and failed changes never partially update linked data', async () => {
     reset();
-    for (const dni of ['abc', '123', '', '1234567890123456']) await assert.rejects(updateParticipantDocument('p', { ...change, dni }, actor));
+    for (const dni of ['abc', '123', '', '1234567890123456']) await assert.rejects(saveParticipantDetails('p', { ...change, dni }, actor));
     store.participants.set('other', { id: 'other', dni: '130365', training_session_id: 's2' });
-    await assert.rejects(updateParticipantDocument('p', change, actor), /ya esta registrado/);
+    await assert.rejects(saveParticipantDetails('p', change, actor), /ya esta registrado/);
     store.participants.delete('other');
     store.selection_applicants.set('other', { dni: '00130365' });
-    await assert.rejects(updateParticipantDocument('p', change, actor), /ya esta registrado/);
+    await assert.rejects(saveParticipantDetails('p', change, actor), /ya esta registrado/);
     store.selection_applicants.delete('other');
     rejectCommit = true;
-    await assert.rejects(updateParticipantDocument('p', change, actor), /Simulated/);
+    await assert.rejects(saveParticipantDetails('p', change, actor), /Simulated/);
     assert.equal(store.participants.get('p')!.dni, '12345678');
     assert.equal(store.responses.get('ri')!.dni, '12345678');
     assert.equal(store.selection_applicants.get('a')!.dni, '12345678');
@@ -139,12 +139,12 @@ test('document correction and affected routes use existing records atomically', 
       await handler({ body, params: { id: body.id || 'p', sessionId: 's' }, user: { ...actor, uid: userId, rol: role, module_view_only: viewOnly } }, res);
       return { code, payload };
     };
-    await t.test('authorized document edits and read-only or unassigned restrictions', async () => {
-      for (const role of ['Administrador', 'Reclutador', 'Coordinador']) {
+    await t.test('authorized document edits and read-only restrictions', async () => {
+      for (const role of ['Administrador', 'Coordinador']) {
         reset();
-        assert.equal((await invoke(operationRoutes, '/participants/:id', 'put', change, role, role === 'Reclutador' ? 'recruiter' : 'admin')).code, 200);
+        assert.equal((await invoke(operationRoutes, '/participants/:id', 'put', change, role)).code, 200);
       }
-      for (const [role, user, viewOnly] of [['Formador', 'trainer', []], ['Analista', 'analyst', []], ['Reclutador', 'other', []], ['Coordinador', 'c', ['formacion:asistencia']]] as const) {
+      for (const [role, user, viewOnly] of [['Formador', 'trainer', []], ['Analista', 'analyst', []], ['Coordinador', 'c', ['formacion:asistencia']]] as const) {
         reset();
         assert.equal((await invoke(operationRoutes, '/participants/:id', 'put', change, role, user, [...viewOnly])).code, 403);
         assert.equal(store.participants.get('p')!.dni, '12345678');
@@ -158,15 +158,29 @@ test('document correction and affected routes use existing records atomically', 
         training_session_id: 's', nombres: 'Nombre corregido', apellidos: '',
         celular: '', correo: '', puesto: '', fuente_reclutamiento: '',
       };
-      const saveDetails = (body: Data, viewOnly: string[] = []) =>
-        invoke(operationRoutes, route, 'put', body, 'Reclutador', 'other', viewOnly);
+      const saveDetails = (body: Data, viewOnly: string[] = [], recruiter = 'other') =>
+        invoke(operationRoutes, route, 'put', body, 'Reclutador', recruiter, viewOnly);
       assert.equal((await saveDetails(details)).code, 200);
       assert.deepEqual(store.participants.get('p'), { ...original, ...details });
+      assert.equal((await saveDetails({ ...details, dni: '00130365' })).code, 200);
+      assert.equal(store.participants.get('p')!.dni, '00130365');
+      assert.equal(store.selection_applicants.get('a')!.dni, '00130365');
+      assert.equal(store.responses.get('ri')!.dni, '00130365');
+      assert.equal((await saveDetails({ ...details, celular: '987654321' }, [], 'recruiter')).code, 200);
+      assert.equal(store.participants.get('p')!.celular, '987654321');
+      assert.equal(store.participants.get('p')!.dni, '00130365');
+      const legacyBody = { ...details, correo: 'correo@example.com', evaluacion_nota: 0, estado_final: 'Alta confirmada' };
+      assert.equal((await invoke(operationRoutes, '/participants/:id', 'put', legacyBody, 'Reclutador', 'other')).code, 200);
+      assert.equal(store.participants.get('p')!.correo, 'correo@example.com');
+      assert.equal(store.participants.get('p')!.evaluacion_nota, 18);
+      assert.equal(store.participants.get('p')!.estado_final, undefined);
 
       const saved = structuredClone(store.participants.get('p'));
       assert.equal((await saveDetails({ ...details, estado_final: 'Alta confirmada' })).code, 400);
-      assert.equal((await saveDetails({ ...details, dni: '00130365' })).code, 400);
+      assert.equal((await saveDetails({ ...details, dni: 'abc' })).code, 400);
       assert.equal((await saveDetails({ ...details, training_session_id: 'unrelated' })).code, 403);
+      store.sessions.set('unrelated', { id: 'unrelated', campaña: 'Culqi' });
+      assert.equal((await saveDetails({ ...details, training_session_id: 'unrelated' })).code, 409);
       assert.equal((await saveDetails(details, ['formacion:asistencia'])).code, 403);
       store.sessions.get('s')!.campaña = 'Equifax';
       assert.equal((await saveDetails(details)).code, 403);
@@ -228,7 +242,7 @@ test('document correction and affected routes use existing records atomically', 
         return result;
       };
       assert.equal((await read('Administrador', 'admin')).participants[0].dni, '12345678');
-      await updateParticipantDocument('p', change, actor);
+      await saveParticipantDetails('p', change, actor);
       for (const [rol, uid] of [['Administrador', 'admin'], ['Reclutador', 'recruiter'], ['Formador', 'trainer']]) {
         const data = await read(rol, uid);
         assert.equal(data.participants[0].dni, change.dni);
@@ -241,7 +255,7 @@ test('document correction and affected routes use existing records atomically', 
     await t.test('survey validation recognizes corrected DNI and still blocks the existing response', async () => {
       reset();
       Object.assign(store.surveys.get('si')!, { token: 'INITIAL', estado: 'Habilitada' });
-      await updateParticipantDocument('p', change, actor);
+      await saveParticipantDetails('p', change, actor);
       const handler = (publicSurveyRoutes as any).stack.find((layer: any) => layer.route?.path === '/:token').route.stack.at(-1).handle;
       const lookup = async (dni: string) => {
         let code = 200;

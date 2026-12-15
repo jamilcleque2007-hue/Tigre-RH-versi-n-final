@@ -1,23 +1,37 @@
 import { dataDb } from '../hybridDb.js';
+import { isHiddenFormationCampaign } from './trainingSchedule.js';
 
 export const normalizeParticipantDocument = (value: unknown) => String(value ?? '').trim().replace(/^0+(?=\d)/, '');
 
-export const updateParticipantDocument = async (
+export const saveParticipantDetails = async (
   participantId: string, changes: Record<string, unknown>, actor: { uid: string; nombre: string; rol: string },
 ) => {
-  const dni = String(changes.dni ?? '').trim();
-  if (!/^\d{8,15}$/.test(dni)) throw Object.assign(new Error('Ingresa un DNI o CE valido de 8 a 15 digitos.'), { status: 400 });
+  const dni = changes.dni === undefined ? undefined : String(changes.dni).trim();
+  const metadata = Object.fromEntries(['nombres', 'apellidos', 'celular', 'correo', 'puesto', 'fuente_reclutamiento', 'coordinador', 'ciudad']
+    .filter((key) => changes[key] !== undefined).map((key) => [key, changes[key]]));
   return dataDb.runTransaction(async (transaction) => {
     // An advisory lock on the target document prevents concurrent duplicate corrections.
-    await transaction.get(dataDb.collection('participants').doc(`document-correction:${normalizeParticipantDocument(dni)}`));
+    if (dni && /^\d{8,15}$/.test(dni)) {
+      await transaction.get(dataDb.collection('participants').doc(`document-correction:${normalizeParticipantDocument(dni)}`));
+    }
     // Serialize document corrections in the same training without changing its data.
-    await transaction.get(dataDb.collection('sessions').doc(String(changes.training_session_id)));
+    const session = await transaction.get(dataDb.collection('sessions').doc(String(changes.training_session_id)));
+    if (actor.rol === 'Reclutador' && (!session.exists || isHiddenFormationCampaign(session.data()?.campaña))) {
+      throw Object.assign(new Error('No puedes modificar este participante.'), { status: 403 });
+    }
     const ref = dataDb.collection('participants').doc(participantId);
     const snapshot = await transaction.get(ref);
-    if (!snapshot.exists || snapshot.data().training_session_id !== changes.training_session_id) {
+    if (!snapshot.exists || String(snapshot.data()?.training_session_id ?? '') !== changes.training_session_id) {
       throw Object.assign(new Error('El participante no pertenece a esta capacitacion.'), { status: 409 });
     }
     const current = snapshot.data();
+    if (dni === undefined || dni === String(current.dni ?? '').trim()) {
+      if (Object.keys(metadata).length > 0) transaction.set(ref, metadata, { merge: true });
+      return { ...current, ...metadata, id: participantId };
+    }
+    if (!/^\d{8,15}$/.test(dni)) {
+      throw Object.assign(new Error('Ingresa un DNI o CE valido de 8 a 15 digitos.'), { status: 400 });
+    }
     const [participants, applicants, surveys, modules, responses] = await Promise.all([
       dataDb.collection('participants').get(), dataDb.collection('selection_applicants').get(),
       dataDb.collection('surveys').get(), dataDb.collection('ojt_modules').get(), dataDb.collection('responses').get(),
@@ -40,8 +54,6 @@ export const updateParticipantDocument = async (
     const linkedResponses = responses.docs.filter((doc) => doc.data().survey_type !== 'operaciones' &&
       (doc.data().participant_id === participantId || (!doc.data().participant_id && surveyIds.has(doc.data().training_survey_id) &&
         normalizeParticipantDocument(doc.data().dni) === normalizeParticipantDocument(current.dni))));
-    const metadata = Object.fromEntries(['nombres', 'apellidos', 'celular', 'correo', 'puesto', 'fuente_reclutamiento', 'coordinador', 'ciudad']
-      .filter((key) => changes[key] !== undefined).map((key) => [key, changes[key]]));
     const participant = { ...current, ...metadata, id: participantId, dni };
     transaction.set(ref, { ...metadata, dni }, { merge: true });
     linkedApplicants.forEach((doc) => transaction.set(doc.ref, { dni }, { merge: true }));

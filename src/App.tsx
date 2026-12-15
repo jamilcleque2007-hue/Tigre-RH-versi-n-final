@@ -1562,7 +1562,7 @@ export default function App() {
     );
   };
 
-  const handleUpdateParticipantDetails = async (updatedParticipant: Participant, personalDataOnly = false) => {
+  const handleUpdateParticipantDetails = async (updatedParticipant: Participant, edit?: { documentChanged: boolean }) => {
     const previous = participantsRef.current.find((participant) => participant.id === updatedParticipant.id);
     const mergedParticipant: Participant = {
       ...(previous || updatedParticipant),
@@ -1577,16 +1577,17 @@ export default function App() {
 
     participantSavePending.current = true;
     try {
-      if (activeUser?.rol === 'Reclutador' && personalDataOnly && previous && String(previous.dni) === String(mergedParticipant.dni)) {
-        await persistRecruiterParticipantDetails(mergedParticipant);
+      let savedParticipant = mergedParticipant;
+      if (activeUser?.rol === 'Reclutador' && edit) {
+        ({ participant: savedParticipant } = await persistRecruiterParticipantDetails(mergedParticipant, edit.documentChanged));
       } else {
         await persistParticipant(mergedParticipant);
       }
       setParticipants((current) =>
-        current.map((participant) => participant.id === mergedParticipant.id ? { ...participant, ...mergedParticipant } : participant));
-      if (previous?.dni !== mergedParticipant.dni) {
+        current.map((participant) => participant.id === savedParticipant.id ? { ...participant, ...savedParticipant } : participant));
+      if (previous?.dni !== savedParticipant.dni) {
         setResponses((current) => current.map((response) => response.participant_id === mergedParticipant.id
-          ? { ...response, dni: mergedParticipant.dni } : response));
+          ? { ...response, dni: savedParticipant.dni } : response));
         void refreshSurveyProgress().catch((error) => console.error('Error syncing corrected document:', error));
       }
     } catch (error) {
