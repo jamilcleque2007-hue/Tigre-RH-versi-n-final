@@ -89,15 +89,19 @@ export const dropoutShiftCounts = (records: AttendanceRecord[]) => {
   }));
 };
 
-export const dayOneShiftAttendanceCounts = (records: AttendanceRecord[]) => {
-  const peopleByShift = { AM: new Set<string>(), PM: new Set<string>() };
+export const shiftAttendanceCountsByDay = (records: AttendanceRecord[]) => {
+  const days = new Map([1, 2, 3, 4, 5].map((day) => [day, {
+    AM: new Set<string>(), PM: new Set<string>(),
+  }]));
   for (const record of records) {
-    if (Number(record.dia) !== 1 || (record.turno !== 'AM' && record.turno !== 'PM')) continue;
+    const shifts = days.get(Number(record.dia));
+    if (!shifts || (record.turno !== 'AM' && record.turno !== 'PM')) continue;
     if (record.estado_asistencia !== 'Asistió' && record.estado_asistencia !== 'Tardanza') continue;
-    peopleByShift[record.turno].add(JSON.stringify([record.training_session_id, record.participant_id]));
+    shifts[record.turno].add(JSON.stringify([record.training_session_id, record.participant_id]));
   }
-  return (['AM', 'PM'] as const).map((turno) => ({
-    name: `Turno ${turno}`,
-    cantidad: peopleByShift[turno].size,
+  return Array.from(days, ([day, shifts]) => ({
+    day,
+    AM: shifts.AM.size,
+    PM: shifts.PM.size,
   }));
 };

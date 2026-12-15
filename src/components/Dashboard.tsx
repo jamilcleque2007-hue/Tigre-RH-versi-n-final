@@ -5,7 +5,7 @@
 import { isToolsDropout } from '../../backend/src/services/attendancePolicy';
 
 import { calculatePhaseMetrics, getSessionFinalTrainingDay } from '../../backend/src/services/trainingPhaseMetrics';
-import { dayOneShiftAttendanceCounts } from '../utils/attendanceShifts';
+import { shiftAttendanceCountsByDay } from '../utils/attendanceShifts';
 import { dropoutsByProfile, dayOneAttendanceByProfile } from '../utils/dropoutsByProfile';
 import React, { useState, useMemo } from 'react';
 import {
@@ -212,7 +212,7 @@ export default function Dashboard({
     return attendance.filter(a => filteredParticipantIds.has(a.participant_id));
   }, [attendance, filteredParticipantIds]);
 
-  const dayOneShiftAttendance = useMemo(() => dayOneShiftAttendanceCounts(filteredAttendance), [filteredAttendance]);
+  const shiftAttendance = useMemo(() => shiftAttendanceCountsByDay(filteredAttendance), [filteredAttendance]);
   const dayOneProfiles = useMemo(
     () => dayOneAttendanceByProfile(filteredParticipants, filteredAttendance),
     [filteredParticipants, filteredAttendance],
@@ -747,21 +747,38 @@ export default function Dashboard({
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
       <div id="asistencia-por-turno" className="glass-card rounded-2xl p-5 min-w-0">
-        <h3 className="text-slate-800 font-bold text-base mb-4">Asistencia D1 por turno</h3>
+        <h3 className="text-slate-800 font-bold text-base mb-4">Asistencia por día y turno</h3>
         <ResponsiveContainer width="100%" height={320}>
-          <BarChart data={dayOneShiftAttendance} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
+          <BarChart data={shiftAttendance} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
             <CartesianGrid strokeDasharray="3 3" vertical={false} />
-            <XAxis dataKey="name" fontSize={12} />
+            <XAxis dataKey="day" tickFormatter={(day) => `D${day}`} fontSize={12} />
             <YAxis allowDecimals={false} domain={[0, Math.max(1, filteredParticipants.length)]} />
-            <Tooltip />
-            <Bar dataKey="cantidad" name="Asistieron" fill="#6366f1" radius={[4,4,0,0]} />
+            <Tooltip labelFormatter={(day) => `Día ${day}`}
+              formatter={(value) => `${value} de ${filteredParticipants.length}`} />
+            <Legend />
+            <Bar dataKey="AM" name="Turno AM" fill="#6366f1" radius={[4,4,0,0]} />
+            <Bar dataKey="PM" name="Turno PM" fill="#0d9488" radius={[4,4,0,0]} />
           </BarChart>
         </ResponsiveContainer>
-        <div className="flex flex-wrap gap-6 mt-2 text-xs text-slate-600">
-          {dayOneShiftAttendance.map((item) => (
-            <span key={item.name}>{item.name} · <b>{item.cantidad} de {filteredParticipants.length}</b> convocados asistieron</span>
-          ))}
-        </div>
+        <table className="mt-3 w-full text-center text-xs text-slate-600">
+          <caption className="sr-only">Participantes que asistieron del total de convocados por día y turno</caption>
+          <thead>
+            <tr className="border-b border-slate-100">
+              <th scope="col" className="py-2 text-left">Día</th>
+              <th scope="col" className="py-2">Turno AM</th>
+              <th scope="col" className="py-2">Turno PM</th>
+            </tr>
+          </thead>
+          <tbody>
+            {shiftAttendance.map(({ day, AM, PM }) => (
+              <tr key={day} className="border-b border-slate-100 last:border-0">
+                <th scope="row" className="py-1.5 text-left">D{day}</th>
+                <td className="py-1.5">{AM} de {filteredParticipants.length}</td>
+                <td className="py-1.5">{PM} de {filteredParticipants.length}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
       <div className="glass-card rounded-2xl p-5 min-w-0">
         <h3 className="text-slate-800 font-bold text-base mb-4">Selección vs. asistencia D1 por perfil</h3>
