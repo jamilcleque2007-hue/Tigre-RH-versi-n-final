@@ -37,11 +37,11 @@ test('D1 to D5 attendance counts each person once per day and shift', () => {
     { ...mark('outside', 'AM'), dia: 6 },
   ];
   assert.deepEqual(shiftAttendanceCountsByDay(records), [
-    { day: 1, AM: 1, PM: 1 },
-    { day: 2, AM: 1, PM: 0 },
-    { day: 3, AM: 0, PM: 0 },
-    { day: 4, AM: 0, PM: 0 },
-    { day: 5, AM: 0, PM: 1 },
+    { day: 1, AM: 1, PM: 1, unique: 2 },
+    { day: 2, AM: 1, PM: 0, unique: 1 },
+    { day: 3, AM: 0, PM: 0, unique: 0 },
+    { day: 4, AM: 0, PM: 0, unique: 0 },
+    { day: 5, AM: 0, PM: 1, unique: 1 },
   ]);
 });
 test('exports use only ten shift columns, with timestamp and origin inside each cell', () => {
