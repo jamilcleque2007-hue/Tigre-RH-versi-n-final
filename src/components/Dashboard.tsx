@@ -788,6 +788,12 @@ export default function Dashboard({
                       </dd>
                     </div>
                   </dl>
+                  {shift.day === 5 && (
+                    <p className="mt-2 border-t border-slate-100 pt-2 text-slate-700">
+                      <strong>{shift.unique} asistentes únicos · {metrics.altasConfirmadas} altas</strong>
+                      <span className="block text-slate-500">Incluye la asistencia registrada sin turno.</span>
+                    </p>
+                  )}
                 </div>
               );
             }} />
@@ -796,29 +802,6 @@ export default function Dashboard({
             <Bar dataKey="PM" name="Turno PM" fill="#0d9488" radius={[4,4,0,0]} />
           </BarChart>
         </ResponsiveContainer>
-        <table className="mt-3 w-full text-center text-xs text-slate-600">
-          <caption className="sr-only">Participantes que asistieron del total de convocados por día y turno</caption>
-          <thead>
-            <tr className="border-b border-slate-100">
-              <th scope="col" className="py-2 text-left">Día</th>
-              <th scope="col" className="py-2">Turno AM</th>
-              <th scope="col" className="py-2">Turno PM</th>
-            </tr>
-          </thead>
-          <tbody>
-            {shiftAttendance.map(({ day, AM, PM }) => (
-              <tr key={day} className="border-b border-slate-100 last:border-0">
-                <th scope="row" className="py-1.5 text-left">D{day}</th>
-                <td className="py-1.5">{AM} de {convocados}</td>
-                <td className="py-1.5">{PM} de {convocados}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <p className="mt-3 border-t border-slate-100 pt-3 text-sm text-slate-700">
-          <strong>D5</strong> · {shiftAttendance[4].unique} asistentes únicos · {metrics.altasConfirmadas} altas
-          <span className="block text-xs text-slate-500">Incluye la asistencia registrada sin turno.</span>
-        </p>
       </div>
       <div className="glass-card rounded-2xl p-5 min-w-0">
         <h3 className="text-slate-800 font-bold text-base mb-4">Selección vs. asistencia D1 por perfil</h3>
