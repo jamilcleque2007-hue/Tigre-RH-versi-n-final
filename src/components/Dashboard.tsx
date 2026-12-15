@@ -107,7 +107,6 @@ export default function Dashboard({
   const [filterFechaFin, setFilterFechaFin] = useState<string>('');
   const [filterMeses, setFilterMeses] = useState<string[]>([]);
   const [excludeExcludentes, setExcludeExcludentes] = useState(false);
-  const [selectedShiftDay, setSelectedShiftDay] = useState(1);
   const [evidencePreview, setEvidencePreview] = useState<{ src: string; name: string } | null>(null);
   const showAttendanceEvidence = async (record: AttendanceRecord) => {
     try {
@@ -216,10 +215,7 @@ export default function Dashboard({
   }, [attendance, filteredParticipantIds]);
 
   const shiftAttendance = useMemo(() => shiftAttendanceCountsByDay(filteredAttendance), [filteredAttendance]);
-  const selectedShift = shiftAttendance[selectedShiftDay - 1];
   const convocados = filteredParticipants.length;
-  const shiftRetention = formatShiftRate(selectedShift.PM, selectedShift.AM);
-  const shiftLoss = Math.max(0, selectedShift.AM - selectedShift.PM);
   const dayOneProfiles = useMemo(
     () => dayOneAttendanceByProfile(filteredParticipants, filteredAttendance),
     [filteredParticipants, filteredAttendance],
@@ -760,41 +756,46 @@ export default function Dashboard({
             <CartesianGrid strokeDasharray="3 3" vertical={false} />
             <XAxis dataKey="day" tickFormatter={(day) => `D${day}`} fontSize={12} />
             <YAxis allowDecimals={false} domain={[0, Math.max(1, convocados)]} />
-            <Tooltip labelFormatter={(day) => `Día ${day}`} />
+            <Tooltip content={({ active, label }) => {
+              const shift = shiftAttendance.find(({ day }) => day === Number(label));
+              if (!active || !shift) return null;
+              const retention = formatShiftRate(shift.PM, shift.AM);
+              const loss = Math.max(0, shift.AM - shift.PM);
+              return (
+                <div role="tooltip" className="rounded-xl border border-slate-200 bg-white p-3 text-xs shadow-lg">
+                  <p className="mb-2 text-sm font-semibold text-slate-900">Día {shift.day}</p>
+                  <dl className="space-y-2">
+                    <div>
+                      <dt className="text-indigo-700">Turno AM · de convocados</dt>
+                      <dd className="font-semibold text-slate-900">
+                        {shift.AM} de {convocados} ({formatShiftRate(shift.AM, convocados)})
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-teal-700">Turno PM · de asistentes AM</dt>
+                      <dd className="font-semibold text-slate-900">
+                        {shift.PM} de {shift.AM} ({retention})
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-600">Retención al cierre</dt>
+                      <dd className="font-semibold text-slate-900">{retention}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-600">Caída de asistencia</dt>
+                      <dd className="font-semibold text-slate-900">
+                        {loss} personas ({formatShiftRate(loss, shift.AM)})
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+              );
+            }} />
             <Legend />
-            <Bar dataKey="AM" name="Turno AM" fill="#6366f1" radius={[4,4,0,0]} cursor="pointer"
-              onClick={(_entry, index) => setSelectedShiftDay(shiftAttendance[index].day)} />
-            <Bar dataKey="PM" name="Turno PM" fill="#0d9488" radius={[4,4,0,0]} cursor="pointer"
-              onClick={(_entry, index) => setSelectedShiftDay(shiftAttendance[index].day)} />
+            <Bar dataKey="AM" name="Turno AM" fill="#6366f1" radius={[4,4,0,0]} />
+            <Bar dataKey="PM" name="Turno PM" fill="#0d9488" radius={[4,4,0,0]} />
           </BarChart>
         </ResponsiveContainer>
-        <div id="detalle-asistencia-turno" className="mt-3 rounded-xl bg-slate-50 p-3" aria-live="polite">
-          <h4 className="text-sm font-semibold text-slate-800">Detalle del D{selectedShiftDay}</h4>
-          <dl className="mt-2 grid grid-cols-2 gap-3 text-xs">
-            <div>
-              <dt className="text-slate-600">Turno AM · de convocados</dt>
-              <dd className="mt-1 font-semibold text-slate-900">
-                {selectedShift.AM} de {convocados} ({formatShiftRate(selectedShift.AM, convocados)})
-              </dd>
-            </div>
-            <div>
-              <dt className="text-slate-600">Turno PM · de asistentes AM</dt>
-              <dd className="mt-1 font-semibold text-slate-900">
-                {selectedShift.PM} de {selectedShift.AM} ({shiftRetention})
-              </dd>
-            </div>
-            <div>
-              <dt className="text-slate-600">Retención al cierre</dt>
-              <dd className="mt-1 font-semibold text-slate-900">{shiftRetention}</dd>
-            </div>
-            <div>
-              <dt className="text-slate-600">Caída de asistencia</dt>
-              <dd className="mt-1 font-semibold text-slate-900">
-                {shiftLoss} personas ({formatShiftRate(shiftLoss, selectedShift.AM)})
-              </dd>
-            </div>
-          </dl>
-        </div>
         <table className="mt-3 w-full text-center text-xs text-slate-600">
           <caption className="sr-only">Participantes que asistieron del total de convocados por día y turno</caption>
           <thead>
@@ -807,13 +808,7 @@ export default function Dashboard({
           <tbody>
             {shiftAttendance.map(({ day, AM, PM }) => (
               <tr key={day} className="border-b border-slate-100 last:border-0">
-                <th scope="row" className="py-1.5 text-left">
-                  <button type="button" aria-pressed={selectedShiftDay === day} aria-controls="detalle-asistencia-turno"
-                    className="rounded-md px-2 py-1 hover:bg-indigo-50 aria-pressed:bg-indigo-100 aria-pressed:text-indigo-800"
-                    onClick={() => setSelectedShiftDay(day)}>
-                    D{day}
-                  </button>
-                </th>
+                <th scope="row" className="py-1.5 text-left">D{day}</th>
                 <td className="py-1.5">{AM} de {convocados}</td>
                 <td className="py-1.5">{PM} de {convocados}</td>
               </tr>
