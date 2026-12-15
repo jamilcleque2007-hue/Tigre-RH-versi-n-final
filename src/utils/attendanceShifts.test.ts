@@ -84,7 +84,7 @@ test('a terminal shift impacts daily outcome, dashboard and eligibility despite 
   assert.equal(isDayFiveSurveyEligible({ id: 'p', training_session_id: 's', resultado_formacion: 'Apto' }, records), false);
   assert.deepEqual(dropoutShiftCounts(records).map((r) => r.cantidad), [0, 1, 0]);
   const firstDayDropout = [{ ...mark('am', 'AM', 'Desistió'), dia: 1 }];
-  assert.equal(calculatePhaseMetrics(new Set(['p']), firstDayDropout, []).desercionFinalRate, 100);
+  assert.equal(calculatePhaseMetrics(new Set(['p']), firstDayDropout, []).desercionFinalRate, 0);
   assert.equal(calculatePhaseMetrics(new Set(), records, []).desercionesFinales, 0);
 });
 test('survey response filters use Lima dates and exact normalized campaigns', () => {

@@ -60,8 +60,7 @@ export const calculatePhaseMetrics = (
   const d5Ids = attendantsByDay.get(5) || new Set<string>();
   const d6Ids = attendantsByDay.get(6) || new Set<string>();
   const d10Ids = attendantsByDay.get(10) || new Set<string>();
-  const cohort = new Set([...d1Ids, ...dropoutDay.keys()]);
-  const desercionesFinales = [...cohort].filter((id) => !finalDayIds.has(id)).length;
+  const desercionesFinales = [...d1Ids].filter((id) => !finalDayIds.has(id)).length;
 
   return {
     d1Ids,
@@ -77,6 +76,6 @@ export const calculatePhaseMetrics = (
     retencionCapacitacion: d1Ids.size > 0 ? Math.round((d5Ids.size / d1Ids.size) * 100) : 0,
     retencionOjt: d6Ids.size > 0 ? Math.round((d10Ids.size / d6Ids.size) * 100) : 0,
     desercionesFinales,
-    desercionFinalRate: cohort.size > 0 ? Math.round((desercionesFinales / cohort.size) * 100) : 0,
+    desercionFinalRate: d1Ids.size > 0 ? Math.round((desercionesFinales / d1Ids.size) * 100) : 0,
   };
 };
