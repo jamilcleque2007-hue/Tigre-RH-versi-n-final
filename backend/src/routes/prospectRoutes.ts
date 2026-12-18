@@ -17,7 +17,7 @@ const VIEW_ROLES = ['Administrador', 'Formador', 'Coordinador', 'Analista'];
 
 export const prospectSchema = z.object({
   campana: z.string().trim().min(1),
-  fecha_registro: z.string().transform(normalizeProspectDate).refine(Boolean, 'Fecha de registro inválida.'),
+  fecha_registro: z.string().transform(normalizeProspectDate).refine(Boolean, 'Fecha de registro inválida. Usa DD/MM/AAAA o una fecha de Excel.'),
   formador_id: z.string().trim().min(1),
   formador_nombre: z.string().trim().min(1),
   training_session_id: z.string().trim().default(''),
@@ -44,8 +44,13 @@ export const prospectKey = (row: Record<string, unknown>) => [
   normalizeKey(row.ruc || row.dni || `${row.telefono}|${row.prospecto_nombre}`),
 ].join(':');
 const keyId = (key: string) => createHash('sha256').update(key).digest('hex');
-const validateImportRows = (rows: Array<Record<string, unknown>>) => rows.map((row, index) => {
-  const parsed = prospectSchema.safeParse(row);
+const validateImportRows = (rows: Array<Record<string, unknown>>, user: NonNullable<AuthenticatedRequest['user']>) => rows.map((row, index) => {
+  if (row.fecha_registro == null || String(row.fecha_registro).trim() === '') {
+    return { row: index + 2, error: 'Falta la fecha. Si el Excel contiene fechas, recarga TigreRH y selecciona el archivo otra vez.' };
+  }
+  const parsed = prospectSchema.safeParse(user.rol === 'Formador'
+    ? { ...row, formador_id: user.uid, formador_nombre: user.nombre }
+    : row);
   return parsed.success
     ? { row: index + 2, data: parsed.data, key: prospectKey(parsed.data) }
     : { row: index + 2, error: parsed.error.issues[0]?.message || 'Datos invalidos.' };
@@ -75,7 +80,7 @@ router.post('/import/preview', requireAuth, requireRole(ALLOWED_ROLES), async (r
   const rows = importRowsSchema.safeParse(req.body?.rows);
   if (!rows.success) { res.status(400).json({ message: 'El archivo debe contener entre 1 y 500 filas.' }); return; }
   try {
-    const validated = validateImportRows(rows.data as Array<Record<string, unknown>>);
+    const validated = validateImportRows(rows.data as Array<Record<string, unknown>>, req.user!);
     const existing: Array<Record<string, any> & { id: string }> = (await adminDb.collection(COLLECTION).get()).docs.map((doc) => ({ id: doc.id, ...doc.data() }));
     const existingByKey = new Map(existing.map((item) => [prospectKey(item), item]));
     const seen = new Set<string>();
@@ -101,7 +106,7 @@ router.post('/import/preview', requireAuth, requireRole(ALLOWED_ROLES), async (r
 router.post('/import/confirm', requireAuth, requireRole(ALLOWED_ROLES), async (req: AuthenticatedRequest, res) => {
   const rows = importRowsSchema.safeParse(req.body?.rows);
   if (!rows.success) { res.status(400).json({ message: 'El archivo debe contener entre 1 y 500 filas.' }); return; }
-  const validated = validateImportRows(rows.data as Array<Record<string, unknown>>);
+  const validated = validateImportRows(rows.data as Array<Record<string, unknown>>, req.user!);
   const invalid = validated.filter((item) => 'error' in item);
   if (invalid.length) { res.status(400).json({ message: 'Corrige los errores del archivo antes de confirmar.', invalid: invalid.map(({ row, error }) => ({ row, error })) }); return; }
   try {
@@ -122,7 +127,6 @@ router.post('/import/confirm', requireAuth, requireRole(ALLOWED_ROLES), async (r
         const ref = refs[index];
         writes.push({ ref, data: {
           ...item.data,
-          ...(req.user!.rol === 'Formador' && { formador_id: req.user!.uid, formador_nombre: req.user!.nombre }),
           creado_por: current?.creado_por || req.user!.uid,
           creado_por_rol: current?.creado_por_rol || req.user!.rol,
           created_at: current?.created_at || now,

@@ -1,8 +1,10 @@
 export const normalizeProspectDate = (value: string): string => {
-  const text = value.trim();
+  const text = value.trim().replace(/[T ]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/, '');
   let candidate: string;
-  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
-    candidate = text;
+  const iso = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(text);
+  if (iso) {
+    const [, year, month, day] = iso;
+    candidate = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
   } else {
     const parts = /^(\d{1,2})[/-](\d{1,2})[/-](\d{2}|\d{4})$/.exec(text);
     if (!parts) return '';

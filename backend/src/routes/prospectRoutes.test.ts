@@ -18,6 +18,10 @@ test('validates imports with the individual prospect rules and numeric DNI remai
   if (parsed.success) assert.equal(parsed.data.ejecutivo_dni, '00123456');
   assert.equal(prospectSchema.safeParse({ ...valid, estado: 'Pendiente' }).success, false);
   assert.equal(prospectSchema.safeParse({ ...valid, cantidad_productos: 0 }).success, false);
+  for (const date of ['17/12/2026', '12/17/26', '2026/12/17 00:00:00', '2026-12-17T00:00:00.000Z']) {
+    assert.equal(prospectSchema.parse({ ...valid, fecha_registro: date }).fecha_registro, '2026-12-17');
+  }
+  assert.equal(prospectSchema.safeParse({ ...valid, fecha_registro: '31/02/2026' }).success, false);
 });
 
 test('duplicate key is stable across spacing and case and scoped by campaign and executive', () => {
@@ -45,11 +49,14 @@ test('confirm writes new prospects and skips a repeated import', async (t) => {
   const route = prospectRoutes.stack.find((layer) => layer.route?.path === '/import/confirm');
   const handler = route?.route?.stack.at(-1)?.handle;
   assert.ok(handler);
-  const confirm = async () => {
+  const confirm = async (
+    row = { ...valid, fecha_registro: '12/17/26', estado: 'En seguimiento' },
+    user = { uid: 'admin', rol: 'Administrador', nombre: 'Administrador de prueba' },
+  ) => {
     let summary: unknown;
     const request = {
-      body: { rows: [{ ...valid, fecha_registro: '12/17/26', estado: 'En seguimiento' }] },
-      user: { uid: 'admin', rol: 'Administrador' },
+      body: { rows: [row] },
+      user,
     } as unknown as Parameters<typeof handler>[0];
     const response = { json: (value: unknown) => { summary = value; } } as Parameters<typeof handler>[1];
     await handler(request, response, (error) => { if (error) throw error; });
@@ -59,4 +66,8 @@ test('confirm writes new prospects and skips a repeated import', async (t) => {
   assert.equal([...saved.values()][0].fecha_registro, '2026-12-17');
   assert.deepEqual(await confirm(), { inserted: 0, updated: 0, skipped: 1, invalid: 0, duplicatesInFile: 0 });
   assert.equal(saved.size, 1);
+  const newRow = { ...valid, ejecutivo_dni: '01234567', formador_id: '', formador_nombre: '' };
+  assert.deepEqual(await confirm(newRow, { uid: 'trainer', rol: 'Formador', nombre: 'Formador de prueba' }),
+    { inserted: 1, updated: 0, skipped: 0, invalid: 0, duplicatesInFile: 0 });
+  assert.equal([...saved.values()][1].formador_id, 'trainer');
 });

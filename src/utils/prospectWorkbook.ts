@@ -9,6 +9,7 @@ export const prospectImportColumns = [
 
 const headerKey = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   .toLowerCase().replace(/[^a-z0-9]/g, '');
+const dateHeaders = ['fecha_registro', 'fecha de registro', 'fecha_venta', 'fecha de venta', 'fecha del prospecto', 'fecha'];
 
 export const parseProspectWorkbook = (content: ArrayBuffer, trainers: Pick<User, 'id' | 'nombre' | 'usuario'>[]) => {
   const workbook = XLSX.read(content, { type: 'array' });
@@ -16,11 +17,14 @@ export const parseProspectWorkbook = (content: ArrayBuffer, trainers: Pick<User,
   if (!sheet) throw new Error('El Excel no contiene una hoja de datos.');
   const rows = XLSX.utils.sheet_to_json<Record<string, string>>(sheet, { defval: '', raw: false });
   if (!rows.length) throw new Error('La hoja no contiene registros.');
+  const headers = new Map(Object.keys(rows[0]).map((header) => [headerKey(header), header]));
+  if (!dateHeaders.some((header) => headers.has(headerKey(header)))) {
+    throw new Error('Falta la columna de fecha. Usa «Fecha de venta» o «Fecha de registro» como encabezado.');
+  }
   const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
   const dateOffset = workbook.Workbook?.WBProps?.date1904 ? 1462 : 0;
 
   return rows.map((row, index) => {
-    const headers = new Map(Object.keys(row).map((header) => [headerKey(header), header]));
     const headerFor = (...keys: string[]) => keys.map((key) => headers.get(headerKey(key)))
       .find((header) => header !== undefined && row[header].trim() !== '');
     const read = (...keys: string[]) => {
@@ -28,13 +32,14 @@ export const parseProspectWorkbook = (content: ArrayBuffer, trainers: Pick<User,
       return header === undefined ? '' : row[header].trim();
     };
     const data = Object.fromEntries(prospectImportColumns.map((column) => [column, read(column)]));
-    const dateHeader = headerFor('fecha_registro', 'fecha_venta', 'fecha de registro');
+    const dateHeader = headerFor(...dateHeaders);
     if (dateHeader !== undefined) {
       const rawDate = rawRows[index][dateHeader];
-      if (typeof rawDate === 'number') {
-        data.fecha_registro = XLSX.utils.format_cell({ t: 'n', v: rawDate + dateOffset, z: 'yyyy-mm-dd' });
+      const dateText = row[dateHeader].trim();
+      if (typeof rawDate === 'number' || /^\d{5}(?:\.\d+)?$/.test(dateText)) {
+        data.fecha_registro = XLSX.utils.format_cell({ t: 'n', v: Number(rawDate) + dateOffset, z: 'yyyy-mm-dd' });
       } else {
-        data.fecha_registro = row[dateHeader].trim();
+        data.fecha_registro = dateText;
       }
     }
     data.training_session_code = read('training_session_code', 'codigo_capacitación', 'código de capacitación', 'código de generación');
