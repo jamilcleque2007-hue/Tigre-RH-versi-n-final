@@ -2,6 +2,7 @@ import { Router, type Response } from 'express';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { dataDb as adminDb } from '../hybridDb.js';
+import { normalizeProspectDate } from '../services/prospectDate.js';
 import {
   type AuthenticatedRequest,
   requireAuth,
@@ -16,7 +17,7 @@ const VIEW_ROLES = ['Administrador', 'Formador', 'Coordinador', 'Analista'];
 
 export const prospectSchema = z.object({
   campana: z.string().trim().min(1),
-  fecha_registro: z.string().trim().min(1),
+  fecha_registro: z.string().transform(normalizeProspectDate).refine(Boolean, 'Fecha de registro inválida.'),
   formador_id: z.string().trim().min(1),
   formador_nombre: z.string().trim().min(1),
   training_session_id: z.string().trim().default(''),
@@ -59,7 +60,10 @@ router.get('/', requireAuth, requireRoleOrModule(VIEW_ROLES, 'formacion:prospect
   try {
     const snapshot = await adminDb.collection(COLLECTION).get();
     const prospects = snapshot.docs
-      .map((document) => ({ id: document.id, ...document.data() }) as Record<string, unknown> & { id: string })
+      .map((document) => {
+        const data = document.data();
+        return { ...data, id: document.id, fecha_registro: normalizeProspectDate(String(data.fecha_registro ?? '')) };
+      })
       .sort((a, b) => String(b.fecha_registro || '').localeCompare(String(a.fecha_registro || '')));
     res.json({ prospects });
   } catch (error) {
@@ -112,7 +116,8 @@ router.post('/import/confirm', requireAuth, requireRole(ALLOWED_ROLES), async (r
       const writes: Array<{ ref: typeof refs[number]; data: Record<string, unknown> }> = [];
       let inserted = 0; let updated = 0; let skipped = 0;
       uniqueRows.forEach((item, index) => {
-        const current = (snapshots[index].data() || existingByKey.get(item.key)) as Record<string, any> | undefined;
+        const snapshot = snapshots[index];
+        const current = snapshot.exists ? snapshot.data() : undefined;
         if (current && !(item.data.estado === 'Venta / Alta' && current.estado !== 'Venta / Alta')) { skipped++; return; }
         const ref = refs[index];
         writes.push({ ref, data: {

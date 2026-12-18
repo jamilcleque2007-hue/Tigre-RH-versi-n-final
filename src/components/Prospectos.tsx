@@ -30,6 +30,7 @@ import {
   YAxis,
 } from 'recharts';
 import { campaignKey, prospectComparison, filterProspectRecords, prospectSoldQuantity } from '../utils/prospectMetrics';
+import { parseProspectWorkbook, prospectImportColumns } from '../utils/prospectWorkbook';
 import type { Participant, AttendanceRecord, Prospect, ProspectStatus, TrainingSession, User } from '../types';
 import { BPO_CAMPAIGNS, normalizeCampaignName } from '../constants/campaigns';
 import {
@@ -174,6 +175,7 @@ export default function Prospectos({ currentUser, users, sessions, participants,
   const [importBusy, setImportBusy] = useState(false);
   const [importSummary, setImportSummary] = useState<Awaited<ReturnType<typeof confirmProspectImport>> | null>(null);
   const deletedProspectIds = useRef(new Set<string>());
+  const prospectLoadVersion = useRef(0);
 
   const activeSessionsForCurrentTrainer = useMemo(
     () => sessions.filter((session) =>
@@ -190,17 +192,21 @@ export default function Prospectos({ currentUser, users, sessions, participants,
   }, [activeSessionsForCurrentTrainer, currentUser.rol, editing]);
 
   const loadProspects = async (showLoading = false) => {
+    const version = ++prospectLoadVersion.current;
     if (showLoading) setLoading(true);
     try {
       const records = await listProspects();
+      if (version !== prospectLoadVersion.current) return;
       setProspects(records
         .filter((record) => !deletedProspectIds.current.has(record.id))
         .map((record) => ({ ...record, campana: normalizeCampaignName(record.campana) })));
       setError('');
     } catch (loadError) {
-      setError(`No se pudieron cargar los prospectos: ${loadError instanceof Error ? loadError.message : 'Error desconocido'}`);
+      if (version === prospectLoadVersion.current) {
+        setError(`No se pudieron cargar los prospectos: ${loadError instanceof Error ? loadError.message : 'Error desconocido'}`);
+      }
     } finally {
-      setLoading(false);
+      if (version === prospectLoadVersion.current) setLoading(false);
     }
   };
 
@@ -393,14 +399,9 @@ export default function Prospectos({ currentUser, users, sessions, participants,
     XLSX.writeFile(workbook, `prospectos-${peruDate()}.xlsx`);
   };
 
-  const importColumns: Array<keyof ProspectForm> = [
-    'campana', 'fecha_registro', 'formador_id', 'formador_nombre', 'training_session_id', 'training_session_code',
-    'ejecutivo_nombre', 'ejecutivo_dni', 'ejecutivo_inconcert', 'prospecto_nombre', 'ruc', 'dni', 'telefono', 'correo',
-    'producto_interes', 'lineas_adicionales', 'cantidad_productos', 'estado', 'observaciones',
-  ];
   const downloadImportTemplate = () => {
-    const sheet = XLSX.utils.aoa_to_sheet([importColumns, []]);
-    sheet['!cols'] = importColumns.map((key) => ({ wch: Math.max(18, key.length + 3) }));
+    const sheet = XLSX.utils.aoa_to_sheet([[...prospectImportColumns], []]);
+    sheet['!cols'] = prospectImportColumns.map((key) => ({ wch: Math.max(18, key.length + 3) }));
     const book = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(book, sheet, 'Prospectos');
     XLSX.writeFile(book, 'plantilla-prospectos.xlsx');
@@ -409,12 +410,7 @@ export default function Prospectos({ currentUser, users, sessions, participants,
     if (!file) return;
     setImportBusy(true); setError(''); setImportSummary(null); setImportPreview(null);
     try {
-      const book = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
-      const sheet = book.Sheets[book.SheetNames[0]];
-      if (!sheet) throw new Error('El Excel no contiene una hoja de datos.');
-      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '', raw: false });
-      if (!rows.length) throw new Error('La hoja no contiene registros.');
-      const normalized = rows.map((row) => Object.fromEntries(importColumns.map((key) => [key, row[key] ?? ''])));
+      const normalized = parseProspectWorkbook(await file.arrayBuffer(), trainers);
       const preview = await previewProspectImport(normalized);
       setImportRows(normalized); setImportPreview(preview);
     } catch (importError) {

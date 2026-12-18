@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { prospectKey, prospectSchema } from './prospectRoutes.js';
+import { getApps, initializeApp } from 'firebase-admin/app';
+import { dataDb } from '../hybridDb.js';
+
+if (!getApps().length) initializeApp({ projectId: 'prospect-import-test' });
+const { prospectKey, prospectRoutes, prospectSchema } = await import('./prospectRoutes.js');
 
 const valid = {
   campana: 'Culqi', fecha_registro: '2026-12-05', formador_id: 'f1', formador_nombre: 'Formador',
@@ -21,4 +25,38 @@ test('duplicate key is stable across spacing and case and scoped by campaign and
   assert.equal(prospectKey(row), prospectKey({ ...row, campana: ' CULQI ', ejecutivo_dni: '0012-3456', ruc: '20 123 456 789' }));
   assert.notEqual(prospectKey(row), prospectKey({ ...row, campana: 'Entel' }));
   assert.notEqual(prospectKey(row), prospectKey({ ...row, ejecutivo_dni: '00999999' }));
+});
+
+test('confirm writes new prospects and skips a repeated import', async (t) => {
+  const saved = new Map<string, Record<string, unknown>>();
+  t.mock.method(dataDb, 'collection', () => ({
+    get: async () => ({ docs: Array.from(saved, ([id, data]) => ({ id, data: () => data })) }),
+    doc: (id: string) => ({ id }),
+  }));
+  t.mock.method(dataDb, 'runTransaction', async (callback: Function) => callback({
+    getAll: async (refs: { id: string }[]) => refs.map(({ id }) => ({
+      exists: saved.has(id),
+      data: () => saved.get(id) ?? {},
+    })),
+    setAll: (writes: { ref: { id: string }; data: Record<string, unknown> }[]) => {
+      for (const { ref, data } of writes) saved.set(ref.id, data);
+    },
+  }));
+  const route = prospectRoutes.stack.find((layer) => layer.route?.path === '/import/confirm');
+  const handler = route?.route?.stack.at(-1)?.handle;
+  assert.ok(handler);
+  const confirm = async () => {
+    let summary: unknown;
+    const request = {
+      body: { rows: [{ ...valid, fecha_registro: '12/17/26', estado: 'En seguimiento' }] },
+      user: { uid: 'admin', rol: 'Administrador' },
+    } as unknown as Parameters<typeof handler>[0];
+    const response = { json: (value: unknown) => { summary = value; } } as Parameters<typeof handler>[1];
+    await handler(request, response, (error) => { if (error) throw error; });
+    return summary;
+  };
+  assert.deepEqual(await confirm(), { inserted: 1, updated: 0, skipped: 0, invalid: 0, duplicatesInFile: 0 });
+  assert.equal([...saved.values()][0].fecha_registro, '2026-12-17');
+  assert.deepEqual(await confirm(), { inserted: 0, updated: 0, skipped: 1, invalid: 0, duplicatesInFile: 0 });
+  assert.equal(saved.size, 1);
 });
