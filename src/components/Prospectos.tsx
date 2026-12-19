@@ -624,7 +624,44 @@ export default function Prospectos({ currentUser, users, sessions, participants,
               {error && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{error}</div>}
               {importSummary ? <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900"><p className="flex items-center gap-2 font-bold"><CheckCircle2 className="h-5 w-5" /> Importación finalizada</p><p className="mt-2">Nuevos: {importSummary.inserted} · Actualizados a venta: {importSummary.updated} · Omitidos por duplicidad: {importSummary.skipped + importSummary.duplicatesInFile}</p></div> : <>
                 <div className="flex flex-wrap items-center gap-3"><button type="button" onClick={downloadImportTemplate} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50"><Download className="h-4 w-4" /> Descargar plantilla</button><label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-bold text-white hover:bg-indigo-700"><Upload className="h-4 w-4" />{importBusy ? 'Revisando...' : 'Seleccionar Excel'}<input type="file" accept=".xlsx,.xls" className="hidden" disabled={importBusy} onChange={(event) => void handleImportFile(event.target.files?.[0])} /></label><span className="text-xs text-slate-500">Hasta 500 registros por carga.</span></div>
-                {importPreview && <><div className="flex flex-wrap gap-2 text-xs font-bold"><span className="rounded-full bg-emerald-50 px-3 py-1 text-emerald-700">Válidos: {importPreview.counts.valid}</span><span className="rounded-full bg-blue-50 px-3 py-1 text-blue-700">Actualizan venta: {importPreview.counts.update}</span><span className="rounded-full bg-amber-50 px-3 py-1 text-amber-700">Duplicados: {importPreview.counts.duplicate}</span><span className="rounded-full bg-rose-50 px-3 py-1 text-rose-700">Errores: {importPreview.counts.error}</span></div><div className="max-h-[45vh] overflow-auto rounded-xl border border-slate-200"><table className="w-full text-left text-xs"><thead className="sticky top-0 bg-slate-50 text-slate-500"><tr><th className="p-3">Fila</th><th className="p-3">Prospecto</th><th className="p-3">Ejecutivo</th><th className="p-3">Estado</th><th className="p-3">Resultado</th></tr></thead><tbody>{importPreview.rows.map((row, index) => <tr key={row.row} className="border-t border-slate-100"><td className="p-3">{row.row}</td><td className="p-3">{String(importRows[index]?.prospecto_nombre || '')}</td><td className="p-3">{String(importRows[index]?.ejecutivo_nombre || '')}</td><td className="p-3">{String(importRows[index]?.estado || '')}</td><td className="p-3"><span className={row.status === 'error' ? 'text-rose-700' : row.status === 'duplicate' ? 'text-amber-700' : 'text-emerald-700'}>{row.status === 'valid' ? 'Válido' : row.status === 'update' ? 'Actualiza venta' : row.status === 'duplicate' ? 'Duplicado' : 'Error'}{row.message ? ` · ${row.message}` : ''}</span></td></tr>)}</tbody></table></div></>}
+                {importPreview && <>
+                  <div className="flex flex-wrap gap-2 text-xs font-bold">
+                    <span className="rounded-full bg-emerald-50 px-3 py-1 text-emerald-700">Válidos: {importPreview.counts.valid}</span>
+                    <span className="rounded-full bg-blue-50 px-3 py-1 text-blue-700">Actualizan venta: {importPreview.counts.update}</span>
+                    <span className="rounded-full bg-amber-50 px-3 py-1 text-amber-700">Duplicados: {importPreview.counts.duplicate}</span>
+                    <span className="rounded-full bg-rose-50 px-3 py-1 text-rose-700">Errores: {importPreview.counts.error}</span>
+                  </div>
+                  <div className="max-h-[45vh] overflow-auto rounded-xl border border-slate-200">
+                    <table className="w-full text-left text-xs">
+                      <thead className="sticky top-0 bg-slate-50 text-slate-500">
+                        <tr><th className="p-3">Fila</th><th className="p-3">Fecha y campaña del Excel</th><th className="p-3">Prospecto</th><th className="p-3">Ejecutivo</th><th className="p-3">Estado</th><th className="p-3">Resultado</th></tr>
+                      </thead>
+                      <tbody>
+                        {importPreview.rows.map((row, index) => {
+                          const input = importRows[index];
+                          return (
+                            <tr key={row.row} className="border-t border-slate-100">
+                              <td className="p-3">{row.row}</td>
+                              <td className="p-3">
+                                <span className="block whitespace-nowrap">{String(input?.fecha_registro || '—')}</span>
+                                <span className="text-slate-500">{String(input?.campana || '—')}</span>
+                              </td>
+                              <td className="p-3">{String(input?.prospecto_nombre || '')}</td>
+                              <td className="p-3">{String(input?.ejecutivo_nombre || '')}</td>
+                              <td className="p-3">{String(input?.estado || '')}</td>
+                              <td className="p-3">
+                                <span className={row.status === 'error' ? 'text-rose-700' : row.status === 'duplicate' ? 'text-amber-700' : 'text-emerald-700'}>
+                                  {row.status === 'valid' ? 'Válido' : row.status === 'update' ? 'Actualiza venta' : row.status === 'duplicate' ? 'Duplicado' : 'Error'}
+                                  {row.message ? ` · ${row.message}` : ''}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>}
               </>}
             </div>
             <footer className="flex justify-end gap-2 border-t border-slate-100 bg-slate-50 px-5 py-4"><button type="button" onClick={() => setShowImportModal(false)} className="rounded-lg px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-200">{importSummary ? 'Cerrar' : 'Cancelar'}</button>{!importSummary && <button type="button" disabled={!importPreview || importBusy || importPreview.counts.valid + importPreview.counts.update === 0} onClick={() => void handleConfirmImport()} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{importBusy ? 'Importando...' : `Confirmar importación (${(importPreview?.counts.valid || 0) + (importPreview?.counts.update || 0)})`}</button>}</footer>

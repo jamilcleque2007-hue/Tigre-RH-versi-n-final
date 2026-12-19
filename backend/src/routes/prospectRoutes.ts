@@ -42,6 +42,7 @@ const normalizeKey = (value: unknown) => String(value || '').normalize('NFD').re
 export const prospectKey = (row: Record<string, unknown>) => [
   normalizeKey(row.campana), normalizeKey(row.ejecutivo_dni),
   normalizeKey(row.ruc || row.dni || `${row.telefono}|${row.prospecto_nombre}`),
+  normalizeProspectDate(String(row.fecha_registro ?? '')),
 ].join(':');
 const keyId = (key: string) => createHash('sha256').update(key).digest('hex');
 const validateImportRows = (rows: Array<Record<string, unknown>>, user: NonNullable<AuthenticatedRequest['user']>) => rows.map((row, index) => {
@@ -90,7 +91,8 @@ router.post('/import/preview', requireAuth, requireRole(ALLOWED_ROLES), async (r
       if (seen.has(item.key)) return { row: item.row, status: 'duplicate', message: 'Registro repetido dentro del archivo.' };
       seen.add(item.key);
       if (current && !(item.data.estado === 'Venta / Alta' && current.estado !== 'Venta / Alta')) {
-        return { row: item.row, status: 'duplicate', message: 'El prospecto ya existe.' };
+        const date = item.data.fecha_registro.split('-').reverse().join('/');
+        return { row: item.row, status: 'duplicate', message: `Ya registrado el ${date} en ${item.data.campana}.` };
       }
       return { row: item.row, status: current ? 'update' : 'valid', message: current ? 'Se actualizará a Venta / Alta.' : '' };
     });
@@ -123,6 +125,9 @@ router.post('/import/confirm', requireAuth, requireRole(ALLOWED_ROLES), async (r
       uniqueRows.forEach((item, index) => {
         const snapshot = snapshots[index];
         const current = snapshot.exists ? snapshot.data() : undefined;
+        if (current && prospectKey(current) !== item.key) {
+          throw Object.assign(new Error('Un prospecto cambió desde la revisión. Vuelve a seleccionar el Excel.'), { status: 409 });
+        }
         if (current && !(item.data.estado === 'Venta / Alta' && current.estado !== 'Venta / Alta')) { skipped++; return; }
         const ref = refs[index];
         writes.push({ ref, data: {
@@ -138,7 +143,13 @@ router.post('/import/confirm', requireAuth, requireRole(ALLOWED_ROLES), async (r
       return { inserted, updated, skipped };
     });
     res.json({ ...counts, invalid: 0, duplicatesInFile: normalized.length - uniqueRows.length });
-  } catch (error) { sendError(res, error); }
+  } catch (error) {
+    if (error instanceof Error && 'status' in error && error.status === 409) {
+      res.status(409).json({ message: error.message });
+      return;
+    }
+    sendError(res, error);
+  }
 });
 
 router.post('/', requireAuth, requireRole(ALLOWED_ROLES), async (req: AuthenticatedRequest, res) => {
