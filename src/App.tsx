@@ -4,7 +4,7 @@ import { dailyAttendance } from './utils/attendanceShifts';
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, Suspense } from 'react';
 import {
   User,
   UserArea,
@@ -112,6 +112,8 @@ import { isOperationalOjtClosed } from '../backend/src/services/attendancePolicy
 import loginBackgroundVideo from './assets/login-background.mp4';
 import { getBusinessDayDate, getSessionDayDate, getTrainingDays, getTrainingDaysCount } from './utils/trainingDays';
 
+const CertificationCenter = React.lazy(() => import('./components/certification/CertificationCenter'));
+
 const normalizeAttendanceStatus = (status?: string) =>
   (status || '')
     .normalize('NFD')
@@ -159,6 +161,10 @@ const userHasAreaAccess = (user: User, area: UserArea) => {
 };
 
 const userHasModuleAccess = (user: User, area: UserArea, moduleId: string) => {
+  if (area === 'formacion' && moduleId === 'certificacion') {
+    if (user.rol === 'Administrador') return true;
+    if (user.rol !== 'Formador' && user.rol !== 'Coordinador') return false;
+  }
   if (!userHasAreaAccess(user, area)) return false;
   if (
     ['Analista', 'Coordinador', 'Reclutador'].includes(user.rol) &&
@@ -195,6 +201,7 @@ const getDefaultRouteForUser = (user: User): { currentView: string; selectionVie
     { area: 'formacion', moduleId: 'altas', currentView: 'altas' },
     { area: 'formacion', moduleId: 'reaperturas', currentView: 'reaperturas' },
     { area: 'formacion', moduleId: 'encuestas', currentView: 'encuestas' },
+    { area: 'formacion', moduleId: 'certificacion', currentView: 'certificacion' },
     { area: 'formacion', moduleId: 'prospectos', currentView: 'prospectos' },
     { area: 'formacion', moduleId: 'variables', currentView: 'variables' },
     { area: 'formacion', moduleId: 'rotacion', currentView: 'rotacion' },
@@ -208,7 +215,9 @@ const getDefaultRouteForUser = (user: User): { currentView: string; selectionVie
     { area: 'administrador', moduleId: 'auditoria', currentView: 'auditoria' },
   ];
 
-  const explicitlyAssigned = orderedRoutes.find(route => userHasExplicitModuleAccess(user, route.area, route.moduleId));
+  const explicitlyAssigned = orderedRoutes.find(route =>
+    userHasExplicitModuleAccess(user, route.area, route.moduleId) &&
+    (route.moduleId !== 'certificacion' || userHasModuleAccess(user, route.area, route.moduleId)));
   if (explicitlyAssigned) return explicitlyAssigned;
 
   const accessible = orderedRoutes.find(route => userHasModuleAccess(user, route.area, route.moduleId));
@@ -232,6 +241,7 @@ const getFormationViewForUser = (user: User): string => {
     { moduleId: 'altas', currentView: 'altas' },
     { moduleId: 'reaperturas', currentView: 'reaperturas' },
     { moduleId: 'encuestas', currentView: 'encuestas' },
+    { moduleId: 'certificacion', currentView: 'certificacion' },
     { moduleId: 'prospectos', currentView: 'prospectos' },
     { moduleId: 'variables', currentView: 'variables' },
     { moduleId: 'rotacion', currentView: 'rotacion' },
@@ -2207,6 +2217,7 @@ export default function App() {
     )) ||
     (currentView === 'auditoria' && userHasModuleAccess(activeUser, 'administrador', 'auditoria')) ||
     (currentView === 'encuestas' && userHasModuleAccess(activeUser, 'formacion', 'encuestas')) ||
+    (currentView === 'certificacion' && userHasModuleAccess(activeUser, 'formacion', 'certificacion')) ||
     (currentView === 'variables' && userHasModuleAccess(activeUser, 'formacion', 'variables')) ||
     (currentView === 'rotacion' && userHasModuleAccess(activeUser, 'formacion', 'rotacion')) ||
     (currentView === 'prospectos' && userHasModuleAccess(activeUser, 'formacion', 'prospectos')) ||
@@ -2456,6 +2467,12 @@ export default function App() {
                         title: 'Encuestas',
                         items: [
                           ['encuestas', 'Encuestas de Satisfacción', ClipboardCheck, ['Administrador', 'Analista', 'Coordinador', 'Sistemas', 'Formador', 'Reclutador']],
+                        ],
+                      },
+                      {
+                        title: 'Certificación',
+                        items: [
+                          ['certificacion', 'Centro de Certificación', ShieldCheck, ['Administrador', 'Coordinador', 'Formador']],
                         ],
                       },
                       {
@@ -2781,6 +2798,12 @@ export default function App() {
                   onOpenPublicSurvey={handleOpenPublicSurvey}
                   onOpenOjtTraining={(sessionId) => handleViewAttendance(sessionId, 'ojt')}
                 />
+              )}
+
+              {currentView === 'certificacion' && userHasModuleAccess(activeUser, 'formacion', 'certificacion') && (
+                <Suspense fallback={<p role="status" className="text-sm text-slate-500">Cargando Centro de Certificación…</p>}>
+                  <CertificationCenter currentUser={activeUser} />
+                </Suspense>
               )}
 
               {currentView === 'variables' && userHasModuleAccess(activeUser, 'formacion', 'variables') && (
