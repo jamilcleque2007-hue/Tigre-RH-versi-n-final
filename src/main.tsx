@@ -1,7 +1,11 @@
-import {Component, StrictMode, type ReactNode} from 'react';
+import {Component, lazy, StrictMode, Suspense, type ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+
+const certificationEntry = /^\/certificacion\/?$/.test(window.location.pathname);
+const certificationToken = window.location.hash.slice(1);
+const CertificationAccess = lazy(() => import('./components/certification/CertificationAccess'));
 
 class AppErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean; message: string }> {
   state = { failed: false, message: '' };
@@ -17,6 +21,7 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { failed: bool
   }
 
   componentDidCatch(error: Error, info: { componentStack?: string }) {
+    if (certificationEntry) return;
     console.error('Application render failed:', error);
     void fetch('/api/client-errors', {
       method: 'POST',
@@ -40,6 +45,12 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { failed: bool
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <AppErrorBoundary><App /></AppErrorBoundary>
+    <AppErrorBoundary>
+      {certificationEntry ? (
+        <Suspense fallback={<p role="status" className="p-6 text-sm text-slate-600">Cargando enlace…</p>}>
+          <CertificationAccess token={certificationToken} />
+        </Suspense>
+      ) : <App />}
+    </AppErrorBoundary>
   </StrictMode>,
 );

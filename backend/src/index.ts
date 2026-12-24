@@ -16,6 +16,10 @@ import { trainingRoutes } from './routes/trainingRoutes.js';
 import { trainingVariableRoutes } from './routes/trainingVariableRoutes.js';
 import { rotationRoutes } from './routes/rotationRoutes.js';
 import { commercialRoutes } from './routes/commercialRoutes.js';
+import { certificationRoutes } from './routes/certificationRoutes.js';
+import { certificationAssessmentRoutes } from './routes/certificationAssessmentRoutes.js';
+import { ensureCertificationSchema } from './services/certificationSchema.js';
+import { ensureCertificationAssessmentSchema, startCertificationExamTimers } from './services/certificationAssessments.js';
 import { userRoutes } from './routes/userRoutes.js';
 import { getPostgresPool } from './postgres.js';
 import { dataDb, ensureHybridSchema } from './hybridDb.js';
@@ -125,6 +129,10 @@ app.post('/api/client-errors', async (req, res) => {
 
 app.use('/api/auth', authRoutes);
 app.use('/api/bootstrap', bootstrapRoutes);
+app.use(['/api/certification', '/certificacion'], (_req, res, next) => {
+  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+  next();
+});
 app.use('/api', (req, res, next) => {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || req.path.startsWith('/public-surveys/')) return next();
   const path = req.path;
@@ -159,6 +167,7 @@ app.use('/api', (req, res, next) => {
 });
 app.use('/api/operations', operationRoutes);
 app.use('/api/prospects', prospectRoutes);
+app.use('/api/certification', certificationRoutes, certificationAssessmentRoutes);
 app.use('/api/public-surveys', publicSurveyRoutes);
 app.use('/api/selection', selectionRoutes);
 app.use('/api/surveys', surveyRoutes);
@@ -198,6 +207,9 @@ if (frontendDistPath) {
 
 const start = async () => {
   await ensureHybridSchema();
+  await ensureCertificationSchema();
+  await ensureCertificationAssessmentSchema();
+  startCertificationExamTimers();
   app.listen(port, '0.0.0.0', () => {
     console.log(`FDR backend listening on port ${port}`);
     console.log(
