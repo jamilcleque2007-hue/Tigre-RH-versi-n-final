@@ -127,6 +127,15 @@ if (!database) {
   };
 
   try {
+    const missing = fixtureId('legacy');
+    await save('sessions', missing, { campaña: '', campana: 'Culqi', fecha_inicio: '2024-01-01' });
+    type Panel = { links: { generationId: string; kind: string; token?: string; enabled: boolean }[] };
+    const panelLinks = async () => (await call('/workspace', { uid: admin }) as CoreResponse & Panel).links;
+    const repaired = (await panelLinks()).filter(link => link.generationId === missing);
+    assert.equal(repaired.length, 3);
+    assert.ok(repaired.every(link => link.token && !link.enabled));
+    const originalLink = (await panelLinks()).find(link => link.generationId === initial && link.kind === 'certification')!;
+    await call('/access/metadata', { token: originalLink.token, expected: 404 });
     const certificationLink = `/links/${initial}/certification`;
     for (const uid of [trainer, coordinator]) await call(certificationLink, { uid, body: { enabled: true }, expected: 403 });
     await call('/export', { uid: trainer, body: { participantIds: [sample[0].id] }, expected: 403 });
@@ -143,6 +152,9 @@ if (!database) {
       } });
     }
     const { token } = await call(certificationLink, { uid: admin, body: { enabled: true } });
+    assert.equal(token, originalLink.token);
+    assert.equal((await call('/access/metadata', { token })).generation.id, initial);
+    await call(`/links/${initial}/exam`, { uid: admin, body: { enabled: true }, expected: 422 });
     assert.equal((await call('/access/metadata', { token })).generation.id, initial);
     await call('/access/supervisors', { token, expected: 401 });
     await call(`/access/supervisor?supervisorId=${ids[1]}`, { uid: supervisorA, token, expected: 403 });
@@ -186,7 +198,15 @@ if (!database) {
     await call(`${bankPath}/publish`, { uid: admin, body: { revision: draft.revision } });
     await call('/identity', { uid: admin, body: { generationId: initial, participantId: sample[0].id, uid: executive, reason: 'Cuenta comprobada' } });
     const initialExam = (await call(`/links/${initial}/exam`, { uid: admin, body: { enabled: true } })).token;
+    await call(`/declaration/${encodeURIComponent(campaignName)}`, { uid: admin, method: 'PUT', body: { text: 'Constancia ficticia de capacitación.' } });
+    const conformity = (await call(`/links/${initial}/conformity`, { uid: admin, body: { enabled: true } })).token;
+    assert.notEqual(conformity, initialExam);
+    assert.equal((await call('/access/metadata', { token: conformity })).generation.id, initial);
     const dni = sample[0].dni;
+    await call('/public/conformity', { uid: executive, token: conformity, dni });
+    await call(`/links/${initial}/conformity`, { uid: admin, body: { enabled: false } });
+    await call('/access/metadata', { token: conformity, expected: 404 });
+    assert.equal((await call(`/links/${initial}/conformity`, { uid: admin, body: { enabled: true } })).token, conformity);
     const attempt = (await call('/public/exam/start', { uid: executive, token: initialExam, dni, body: {} })).attempt;
     await call(`/public/exam/attempts/${attempt.id}/submit`, { uid: executive, token: initialExam, dni, body: { answers: { fixture: [0] } } });
     const updated = await call(bankPath, { uid: admin, method: 'PUT', body: {

@@ -301,14 +301,14 @@ export default function ExecutiveCertificationForms({ kind, token }: { kind: 'ex
       : <ConformityForm initial={identity.form as Conformity} path={path} token={token} dni={identity.dni} />;
   }
   return (
-    <form onSubmit={identify} className="glass-card max-w-md space-y-3 rounded-2xl p-5">
+    <form onSubmit={identify} className="space-y-4">
       <h2 className="font-bold text-slate-900">Valida tu inscripción</h2>
       {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
-      <label className="block text-sm font-semibold">DNI
-        <input name="dni" inputMode="numeric" autoComplete="off" pattern="[0-9]{1,8}" maxLength={8} className="field-input mt-1"
+      <label className="block text-sm font-semibold">Ingresa tu DNI <span className="text-rose-600">*</span>
+        <input placeholder="Escribe tu número de documento de identidad…" name="dni" inputMode="numeric" autoComplete="off" pattern="[0-9]{1,8}" maxLength={8} className="field-input mt-1"
           value={dni} onChange={(event) => setDni(event.target.value)} required />
       </label>
-      <button type="submit" className={primary} disabled={busy}>Validar inscripción</button>
+      <button type="submit" className={primary + " w-full bg-gradient-to-r from-fuchsia-600 to-indigo-600"} disabled={busy}>Validar registro y continuar</button>
     </form>
   );
 }

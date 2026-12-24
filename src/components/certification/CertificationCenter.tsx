@@ -48,8 +48,30 @@ export default function CertificationCenter({ currentUser }: { currentUser: User
   }, [currentUser.id, notify]);
   const patchFilter = (changes: Partial<CertificationFilters>) => setFilters((existing) => ({ ...existing, ...changes }));
   const generationMap = useMemo(() => new Map(workspace?.generations.map((group) => [group.id, group])), [workspace]);
+  const linkGroups = useMemo(() => (workspace?.generations || []).filter(group => {
+    const start = (group.startDate || group.endDate || '').slice(0, 10);
+    const end = (group.endDate || start).slice(0, 10);
+    const trainers = [...group.trainerIds, group.activeReplacement?.trainerId];
+    return (!filters.campaigns.length || filters.campaigns.includes(group.campaign)) &&
+      (!filters.trainerIds.length || filters.trainerIds.some(id => trainers.includes(id) ||
+        (!group.trainerIds.length && id === 'name:' + group.trainerName))) &&
+      (!filters.trainingFrom || end >= filters.trainingFrom) &&
+      (!filters.trainingTo || (!!start && start <= filters.trainingTo));
+  }), [workspace, filters]);
+  const linkTrainers = useMemo(() => {
+    const options = new Map<string, string>();
+    const names = new Map(workspace?.trainers.map(t => [t.id, t.name]));
+    for (const group of workspace?.generations || []) {
+      for (const id of group.trainerIds) options.set(id, names.get(id) || group.trainerName || id);
+      if (!group.trainerIds.length && group.trainerName) options.set('name:' + group.trainerName, group.trainerName);
+      if (group.activeReplacement) options.set(group.activeReplacement.trainerId, group.activeReplacement.trainerName);
+    }
+    return Array.from(options, ([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+  }, [workspace]);
   const visible = useMemo(() => {
-    const groups = (workspace?.generations || []).filter((group) => (
+    const groups = tab === 'Enlaces'
+      ? linkGroups.filter(group => !filters.generationId || group.id === filters.generationId)
+      : (workspace?.generations || []).filter((group) => (
       (!filters.campaigns.length || filters.campaigns.includes(group.campaign)) &&
       (!filters.trainerIds.length || group.trainerIds.some((id) => filters.trainerIds.includes(id)) ||
         !!group.activeReplacement && filters.trainerIds.includes(group.activeReplacement.trainerId)) &&
@@ -64,7 +86,8 @@ export default function CertificationCenter({ currentUser }: { currentUser: User
       if (filters.supervisorId && (person.certification?.supervisorId || person.supervisorId) !== filters.supervisorId) return false;
       if (filters.status && certificationStatus(person) !== filters.status) return false;
       if (search && !searchable(person.name).includes(search) && !identitySearch(person, search)) return false;
-      const date = localDate(person.certification?.completedAt);
+      const completed = person.certification?.completedAt;
+      const date = tab === 'Enlaces' && completed?.length === 10 ? completed : localDate(completed);
       if ((filters.certificationFrom || filters.certificationTo) && !date) return false;
       return (!filters.certificationFrom || date >= filters.certificationFrom) &&
         (!filters.certificationTo || date <= filters.certificationTo);
@@ -72,7 +95,7 @@ export default function CertificationCenter({ currentUser }: { currentUser: User
     const matchingGroups = new Set(people.map((person) => person.generationId));
     const participantFiltered = filters.supervisorId || filters.status || search || filters.certificationFrom || filters.certificationTo;
     return { people, generations: participantFiltered ? groups.filter((group) => matchingGroups.has(group.id)) : groups };
-  }, [workspace, filters]);
+  }, [workspace, filters, tab, linkGroups]);
 
   const mutate = async (path: string, body: unknown, message: string) => {
     setBusy(true);
@@ -81,7 +104,8 @@ export default function CertificationCenter({ currentUser }: { currentUser: User
     try {
       await certificationApi(path, body);
       notify(message);
-      refresh();
+      if (path.startsWith('/links/')) await reload();
+      else refresh();
       return true;
     } catch (error) {
       const detail = error instanceof Error ? error.message : 'No se pudo guardar el registro.';
@@ -119,9 +143,9 @@ export default function CertificationCenter({ currentUser }: { currentUser: User
       <section className={`${card} space-y-3`} aria-label="Filtros">
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <Multiselect label="Campaña" options={workspace.campaigns.map((campaign) => ({ id: campaign, name: campaign }))} values={filters.campaigns} onChange={(campaigns) => patchFilter({ campaigns })} />
-          <Multiselect label="Formador" options={workspace.trainers} values={filters.trainerIds} onChange={(trainerIds) => patchFilter({ trainerIds })} />
+          <Multiselect label="Formador" options={tab === 'Enlaces' ? linkTrainers : workspace.trainers} values={filters.trainerIds} onChange={(trainerIds) => patchFilter({ trainerIds })} />
           <Field label="Generación"><select className={input} value={filters.generationId || ''} onChange={(event) => patchFilter({ generationId: event.target.value })}>
-            <option value="">Todas</option>{workspace.generations.map((group) => <option key={group.id} value={group.id}>{group.code}</option>)}
+            <option value="">Todas</option>{workspace.generations.filter(group => tab !== 'Enlaces' || group.id === filters.generationId || linkGroups.includes(group)).map((group) => <option key={group.id} value={group.id}>{group.code}</option>)}
           </select></Field>
           <Field label="Supervisor"><select className={input} value={filters.supervisorId || ''} onChange={(event) => patchFilter({ supervisorId: event.target.value })}>
             <option value="">Todos</option>{workspace.supervisors.map((supervisor) => <option key={supervisor.id} value={supervisor.id}>{supervisor.name}</option>)}

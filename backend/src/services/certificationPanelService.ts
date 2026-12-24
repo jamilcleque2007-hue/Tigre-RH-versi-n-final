@@ -4,7 +4,7 @@ import {
 } from './certificationStore.js';
 import {
   type CertificationGeneration, type CertificationKind, type CertificationParticipant,
-  type CertificationReplacement, certificationCampaigns, certificationKey, certificationRubric, normalizeCertificationDni,
+  type CertificationReplacement, certificationKinds, certificationCampaigns, certificationKey, certificationRubric, normalizeCertificationDni,
 } from './certificationPolicy.js';
 import { getCertificationHistory, listCertificationAssignments, listCertificationSupervisors } from './certificationRolePlay.js';
 
@@ -39,10 +39,30 @@ const privateActivity = (scope: Awaited<ReturnType<typeof getPanelScope>>, user:
   return scope.generationalScope.has(generation.id) || row.participant.coordinatorIds.includes(user.uid);
 };
 
+// Repair gaps in older generations without replacing existing URLs or state.
+const ensureLinks = async (client: CertificationClient, ids: string[]) => {
+  await client.query(
+    `INSERT INTO tigre_rh.certification_links (generation_id, kind)
+     SELECT g.id, k.kind FROM unnest($1::text[]) g(id) CROSS JOIN unnest($2::text[]) k(kind)
+     WHERE NOT EXISTS (SELECT 1 FROM tigre_rh.certification_links l WHERE l.generation_id=g.id AND l.kind=k.kind)
+     ORDER BY g.id, k.kind ON CONFLICT (generation_id,kind) DO NOTHING`, [ids, certificationKinds],
+  );
+};
+
 export const certificationWorkspace = async (client: CertificationClient, user: AuthenticatedUser) => {
   const scope = await getPanelScope(client, user);
   const permissions = certificationPermissions(user);
   const generationIds = scope.generations.map(({ id }) => id);
+  await ensureLinks(client, generationIds);
+  const surveys = await client.query<{ id: string; label: string }>(
+    `SELECT DISTINCT payload->>'training_session_id' AS id,
+      CASE WHEN payload->>'survey_type'='ojt' THEN 'OJT' ELSE 'Inicial' END || ': ' || (payload->>'estado') AS label
+     FROM tigre_rh.current_documents WHERE collection_name='surveys' AND NOT is_deleted
+       AND payload->>'training_session_id'=ANY($1::text[]) AND payload->>'estado' IS NOT NULL
+     ORDER BY id, label`, [generationIds],
+  );
+  const surveyStatus = new Map<string, string[]>();
+  for (const { id, label } of surveys.rows) surveyStatus.set(id, [...(surveyStatus.get(id) || []), label]);
   const [links, assignments, activities, supervisors, accounts, coordinatorScopes, identities] = await Promise.all([
     client.query<Link>(
       `SELECT generation_id AS "generationId",kind,enabled,token::text
@@ -94,13 +114,13 @@ export const certificationWorkspace = async (client: CertificationClient, user: 
     : await listCertificationAccounts(client, 'Formador', [...scopedTrainers.keys()]);
   for (const { id, name } of activeTrainers) scopedTrainers.set(id, { id, name });
   return {
-    permissions, campaigns, generations: [...generations.values()],
+    permissions, campaigns, generations: [...generations.values()].map(group => ({ ...group, surveyStatus: surveyStatus.get(group.id) })),
     participants: [...participants].map(([key, row]) => ({
       ...row, ...summaries.get(key), supervisorId: assigned.get(key),
       ...(permissions.manageIdentities ? { identityVerified: verified.has(key) } : {}),
     })),
     links: links.rows.map(({ token, ...link }) => ({
-      ...link, ...(link.enabled && ['Administrador', 'Formador'].includes(user.rol) ? { token } : {}),
+      ...link, ...(permissions.manageLinks || (link.enabled && ['Administrador', 'Formador'].includes(user.rol)) ? { token } : {}),
     })),
     replacements: scope.replacements,
     supervisors: supervisors.filter((row) => row.campaigns.some((campaign) => campaigns.includes(campaign as typeof campaigns[number]))),
@@ -114,6 +134,7 @@ export const changeCertificationLink = async (
   generationId: string, kind: CertificationKind, enabled: boolean,
 ) => {
   const { generation } = await requirePanelGeneration(client, user, generationId);
+  await ensureLinks(client, [generationId]);
   const link = (await client.query<Link>(
     `SELECT generation_id AS "generationId",kind,enabled,token::text
       FROM tigre_rh.certification_links WHERE generation_id=$1 AND kind=$2 FOR UPDATE`, [generationId, kind],
@@ -148,7 +169,6 @@ export const changeCertificationLink = async (
   }
   const updated = (await client.query<{ token: string }>(
     `UPDATE tigre_rh.certification_links SET enabled=$3,
-       token=CASE WHEN $3 THEN token ELSE gen_random_uuid() END,
        updated_at=now(),updated_by=$4 WHERE generation_id=$1 AND kind=$2 RETURNING token::text`,
     [generationId, kind, enabled, user.uid],
   )).rows[0];

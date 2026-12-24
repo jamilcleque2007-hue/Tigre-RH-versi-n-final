@@ -44,6 +44,7 @@ export interface Replacement {
   trainerId: string; trainerName: string; startsAt: string; endsAt: string; reason: string;
 }
 export interface Generation {
+  surveyStatus?: string[];
   id: string; campaign: string; code: string; startDate: string; endDate: string;
   trainerIds: string[]; trainerName: string; activeReplacement?: Replacement;
 }

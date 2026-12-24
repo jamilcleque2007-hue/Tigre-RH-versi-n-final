@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from 'react';
-import { Copy, Eye, UserCheck } from 'lucide-react';
+import { ClipboardCheck, Copy, ExternalLink, Eye, UserCheck } from 'lucide-react';
 import { certificationScore } from '../../../backend/src/services/certificationPolicy';
 import { certificationApi } from './certificationApi';
 import type { CertificationKind, Generation, Participant, Supervisor, Workspace } from './certificationApi';
@@ -64,7 +64,7 @@ async function copyText(text: string, note: NoticeHandler, success: string) {
     await navigator.clipboard.writeText(text);
     note(success);
   } catch {
-    note('El navegador no permitió copiar. Selecciona el texto de la vista previa para copiarlo.', true);
+    note('El navegador no permitió copiar. Selecciona el texto del enlace para copiarlo.', true);
   }
 }
 
@@ -73,18 +73,66 @@ export function CertificationLinks({ workspace, people, generations, mutate, not
   notify: NoticeHandler; openReplacement: (group: Generation) => void; onHistory: (person: Participant) => void; busy: boolean;
 }) {
   const [process, setProcess] = useState<CertificationKind>('exam');
+  const [configure, setConfigure] = useState(false);
   const [dialog, setDialog] = useState<{ group: Generation; kind: 'preview' | 'pending' | 'people' }>();
-  const linkUrl = (token: string) => new URL(`/certificacion/${encodeURIComponent(token)}`, window.location.origin).href;
-  const linkFor = (group: Generation) => workspace.links.find((link) => link.generationId === group.id && link.kind === process);
+  const linkUrl = (token: string) => new URL(`/certificacion/#${encodeURIComponent(token)}`, window.location.origin).href;
+  const links = new Map(workspace.links.map(link => [link.kind + ':' + link.generationId, link]));
+  const linkFor = (group: Generation, kind = process) => links.get(kind + ':' + group.id);
   const groupPeople = (group: Generation) => people.filter((p) => p.generationId === group.id);
   const pending = (group: Generation) => groupPeople(group).filter((p) => !hasResult(p, process));
   const closeAndShowHistory = (person: Participant) => { setDialog(undefined); onHistory(person); };
   return <section className={`${card} space-y-4`}>
     <nav className="flex flex-wrap gap-2" aria-label="Tipos de enlace">
-      {(Object.keys(processes) as CertificationKind[]).map((key) => <Action key={key} primary={key === process} aria-pressed={key === process} onClick={() => setProcess(key)}>{processes[key]}</Action>)}
+      {(Object.keys(processes) as CertificationKind[]).map((key) => <Action key={key} primary={!configure && key === process} aria-pressed={!configure && key === process} onClick={() => { setConfigure(false); setProcess(key); }}>{processes[key]}</Action>)}
+      <Action primary={configure} aria-pressed={configure} onClick={() => setConfigure(true)}>Configuración de Enlaces</Action>
     </nav>
     {!generations.length && <Empty />}
-    {generations.map((group) => {
+    {configure && generations.length > 0 && <>
+      <h3 className="flex items-center gap-2 text-sm font-extrabold text-slate-800">
+        <ClipboardCheck className="h-4 w-4 text-indigo-500" /> Habilitar y administrar enlaces de certificación
+      </h3>
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-left text-xs">
+          <thead><tr className="border-b border-slate-200 bg-slate-50 font-extrabold text-slate-500">
+            {['Generación', 'Campaña', 'Formador', 'Enlace de examen', 'Enlace de certificación', 'Enlace de constancia', 'Estado de encuesta'].map(title =>
+              <th scope="col" className="p-3" key={title}>{title}</th>)}
+          </tr></thead>
+          <tbody className="divide-y divide-slate-100">
+            {generations.map(group => <tr key={group.id} className="font-medium hover:bg-slate-50/40">
+              <th scope="row" className="whitespace-nowrap p-3">{group.code}</th>
+              <td className="p-3">{group.campaign}</td>
+              <td className="p-3">{group.trainerName || 'Sin asignar'}{group.activeReplacement && <div>Sustituto: {group.activeReplacement.trainerName}</div>}</td>
+              {(['exam', 'certification', 'conformity'] as const).map(kind => {
+                const link = linkFor(group, kind);
+                const url = link?.token && linkUrl(link.token);
+                const label = processes[kind] + ' · ' + group.code;
+                return <td key={kind} className="min-w-48 p-3">
+                  {url && <div className="mb-2 flex items-center gap-1">
+                    <input readOnly value={url} aria-label={label} onFocus={e => e.target.select()}
+                      className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 p-2 font-mono text-[10px]" />
+                    <button type="button" title={'Copiar ' + label} className="rounded-lg bg-slate-100 p-2 text-slate-600 hover:bg-slate-200"
+                      onClick={() => void copyText(url, notify, 'Enlace copiado.')}><Copy size={14} /></button>
+                    <a href={url} target="_blank" rel="noopener noreferrer" title={'Abrir ' + label}
+                      className="rounded-lg bg-indigo-50 p-2 text-indigo-600 hover:bg-indigo-100"><ExternalLink size={14} /></a>
+                  </div>}
+                  {workspace.permissions.manageLinks && link
+                    ? <button type="button" disabled={busy} aria-label={(link.enabled ? 'Deshabilitar ' : 'Habilitar ') + label}
+                      className={`rounded-full border px-3 py-1 text-[10px] font-bold uppercase disabled:opacity-50 ${link.enabled ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}
+                      onClick={() => void mutate(`/links/${encodeURIComponent(group.id)}/${kind}`, { enabled: !link.enabled }, label + (link.enabled ? ' deshabilitado.' : ' habilitado.'))}>
+                      {link.enabled ? 'Deshabilitar' : 'Habilitar'}
+                    </button>
+                    : <Badge color={link?.enabled ? 'emerald' : 'slate'}>{link?.enabled ? 'Habilitado' : 'Cerrado'}</Badge>}
+                </td>;
+              })}
+              <td className="p-3">{group.surveyStatus?.map(status => <div key={status} className="my-1 whitespace-nowrap">
+                <Badge color={status.endsWith('Habilitada') ? 'emerald' : status.endsWith('Cerrada') ? 'rose' : 'slate'}>{status}</Badge>
+              </div>) ?? 'Sin encuesta'}</td>
+            </tr>)}
+          </tbody>
+        </table>
+      </div>
+    </>}
+    {!configure && generations.map((group) => {
       const link = linkFor(group);
       const complete = groupPeople(group).length - pending(group).length;
       const total = groupPeople(group).length;
