@@ -4,12 +4,13 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { initializeApp } from 'firebase-admin/app';
 import { certificationScore, latestCertificationEnrollment, normalizeCertificationDni } from './certificationPolicy.js';
+import forms from './TigreRH_Examenes_Constancias.json' with { type: 'json' };
 import type { CertificationClient } from './certificationStore.js';
 
 type Group = { id: string };
 type Attempt = { id: string; number: number; total?: number; questions: { key?: number[] }[] };
 type CoreResponse = {
-  generation: Group; generations: Group[]; token: string; participants: { phone?: string }[]; revision: number;
+  generation: Group; generations: Group[]; token: string; participants: { id: string; generationId: string; phone?: string; conformity?: { status: string } }[]; revision: number;
   certification: { id: string }; attempt: Attempt; sheets: { rows: (string | number)[][] }[];
   history: { generation: Group; examAttempts: Attempt[]; certifications: { id: string }[] }[];
 };
@@ -236,6 +237,58 @@ if (!database) {
     assert.equal(original.examAttempts[0].total, 20);
     assert.equal(original.examAttempts[0].questions[0].key, undefined);
     assert.equal(original.certifications.length, 2);
+    for (const [index, campaign] of (['Entel Empresas RUC 20', 'Culqi'] as const).entries()) {
+      const generationId = fixtureId('forms-' + index);
+      const participantId = fixtureId('entry-' + index);
+      const baseLink = '/links/' + generationId;
+      await save('sessions', generationId, {
+        campaña: campaign, formador_id: trainer, formador_nombre: 'Formador de prueba',
+        generation_code: generationId, fecha_inicio: '2024-0' + (6 + index) + '-01',
+      });
+      await person(generationId, participantId, dni, 'Persona 0');
+      await call('/identity', { uid: admin, body: { generationId, participantId, uid: executive, reason: 'Prueba de formularios' } });
+      const previewPath = baseLink + '/exam/preview?draft=1';
+      await call(previewPath, { uid: trainer, expected: 403 });
+      const preview = await call(previewPath, { uid: admin }) as CoreResponse & {
+        version: null; questions: { prompt: string; options: string[]; points: number }[]; blockers: string[];
+      };
+      assert.equal(preview.version, null);
+      assert.ok(preview.blockers.some(message => message.includes('clave')));
+      assert.equal(preview.questions.length, forms.examenes[campaign].preguntas.length);
+      for (const [i, question] of preview.questions.entries()) {
+        const source = forms.examenes[campaign].preguntas[i];
+        assert.equal(question.prompt, source.pregunta);
+        assert.deepEqual(question.options, source.opciones);
+        assert.equal(question.points, source.puntos);
+        assert.ok(!('key' in question) && !('reviewGuide' in question));
+      }
+      await call(baseLink + '/exam', { uid: admin, body: { enabled: true }, expected: 422 });
+      const previewDeclaration = await call(baseLink + '/conformity/preview', { uid: admin }) as CoreResponse & {
+        text: string; topics: string[]; commonCount: number; version: number;
+      };
+      const { comunes, por_campana, declaracion_jurada } = forms.constancias;
+      assert.deepEqual(previewDeclaration.topics, [...comunes, ...por_campana[campaign]]);
+      assert.equal(previewDeclaration.text, declaracion_jurada);
+      assert.equal(previewDeclaration.commonCount, comunes.length);
+      const rowsFor = (table: 'cert_exam_attempt' | 'cert_conformity') => pg.query(
+        `SELECT * FROM tigre_rh.${table} WHERE generation_id=$1 AND participant_id=$2`, [generationId, participantId]);
+      assert.equal((await rowsFor('cert_exam_attempt')).rows.length, 0);
+      assert.equal((await rowsFor('cert_conformity')).rows.length, 0);
+      const { token } = await call(baseLink + '/conformity', { uid: admin, body: { enabled: true } });
+      await call('/public/conformity', { uid: executive, token, dni: '00000000', expected: 403 });
+      const form = await call('/public/conformity', { uid: executive, token, dni }) as CoreResponse & { declaration: { topics: string[] } };
+      assert.deepEqual(form.declaration.topics, previewDeclaration.topics);
+      const answers = previewDeclaration.topics.map((_, i) => i ? 'Completo' : 'Parcial');
+      const body = { version: previewDeclaration.version, answers, declaration: 'Observado', observations: 'Prueba local' };
+      await call('/public/conformity', { uid: executive, token, dni, body });
+      await call('/public/conformity', { uid: executive, token, dni, body: { ...body, observations: 'Reintento' } });
+      const saved = await rowsFor('cert_conformity');
+      assert.equal(saved.rows.length, 1);
+      assert.equal(saved.rows[0].observations, body.observations);
+      assert.deepEqual(saved.rows[0].answers, answers);
+      const panel = await call('/workspace', { uid: admin });
+      assert.equal(panel.participants.find(p => p.id === participantId && p.generationId === generationId)?.conformity?.status, 'Observado');
+    }
     const now = Date.now();
     await call('/replacements', { uid: admin, body: {
       generationId: last, trainerId: substitute, startsAt: new Date(now - 1000).toISOString(),

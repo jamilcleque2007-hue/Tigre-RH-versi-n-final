@@ -1,8 +1,13 @@
 import React, { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { AssessmentQuestion, ExamAnswers } from '../../../backend/src/services/certificationAssessmentPolicy';
+import { answerLabels, decisions } from './conformityOptions';
 import { certificationAccessRequest, type AccessParticipant } from './accessRequest';
 
-type Question = Omit<AssessmentQuestion, 'key' | 'reviewGuide'>;
+type Question = Omit<AssessmentQuestion, 'key' | 'reviewGuide' | 'reinforcement'>;
+export type Declaration = { version: number | null; text: string; topics: string[]; commonCount: number };
+export type PreviewContent =
+  | { kind: 'exam'; version: number | null; questions: Question[]; settings?: Exam['settings']; blockers?: string[] }
+  | ({ kind: 'conformity' } & Declaration);
 interface Attempt {
   id: string;
   version: number;
@@ -28,7 +33,7 @@ interface ConformityResponse {
 }
 interface Conformity {
   participant: AccessParticipant;
-  declaration: { version: number; text: string; topics: string[] };
+  declaration: Declaration;
   response: ConformityResponse | null;
 }
 const primary = 'rounded-xl bg-indigo-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50';
@@ -186,44 +191,62 @@ function ExamForm({ initial, path, token, dni }: { initial: Exam; path: string; 
       )}
       {!active && !exam.canStart && !attempt && <p className="text-sm text-slate-600">La evaluación todavía no está disponible para esta inscripción.</p>}
       {attempt && active && (
-        <form className="space-y-4" onSubmit={submit}>
-          <div className="flex flex-wrap justify-between gap-2 text-sm text-slate-600">
-            <span>Intento {attempt.number} · Versión {attempt.version}</span>
-            {remaining !== null && <span className="font-semibold tabular-nums">
-              Tiempo restante · {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, '0')}
-            </span>}
-          </div>
-          {attempt.questions.map((question, index) => (
-            <fieldset key={question.id} disabled={busy || remaining === 0} className="rounded-xl border border-slate-200 p-3">
-              <legend className="px-1 font-semibold text-slate-900">{index + 1}. {question.prompt}{question.required ? ' *' : ''}</legend>
-              <p className="text-xs text-slate-500">{question.points} {question.points === 1 ? 'punto' : 'puntos'}</p>
-              <QuestionInput question={question} value={answers[question.id]} onChange={(value) => {
-                setAnswers((previous) => ({ ...previous, [question.id]: value }));
-                setDirty(true);
-                setSaved(false);
-              }} />
-            </fieldset>
-          ))}
-          <p role="status" className="text-xs text-slate-600">{remaining === 0 ? 'Tiempo cumplido. Consultando el resultado…' : saved ? 'Borrador guardado.' : dirty ? 'Cambios pendientes de guardar.' : ''}</p>
-          <button type="submit" className={primary} disabled={busy || remaining === 0}>Enviar evaluación</button>
-        </form>
+        <ExamSheet questions={attempt.questions} answers={answers} version={attempt.version} number={attempt.number}
+          remaining={remaining} saved={saved} dirty={dirty} busy={busy} onSubmit={submit} onChange={(id, value) => {
+            setAnswers((previous) => ({ ...previous, [id]: value }));
+            setDirty(true);
+            setSaved(false);
+          }} />
       )}
     </section>
   );
 }
 
-const receptionOptions = ['Completo', 'Parcial', 'No recibido'] as const;
-const decisions = ['Conforme', 'Con observaciones', 'No conforme'] as const;
+function ExamSheet({ questions, answers, version, number = 1, remaining = null, saved, dirty, busy, onChange, onSubmit }: {
+  questions: Question[]; answers: ExamAnswers; version: number | null; number?: number; remaining?: number | null;
+  saved?: boolean; dirty?: boolean; busy?: boolean;
+  onChange: (id: string, value: ExamAnswers[string]) => void;
+  onSubmit?: (event: FormEvent<HTMLFormElement>) => void;
+}) {
+  return (
+    <form className="space-y-4" onSubmit={onSubmit ?? ((event) => event.preventDefault())}>
+      <div className="flex flex-wrap justify-between gap-2 text-sm text-slate-600">
+        <span>Intento {number} · {version === null ? 'Borrador' : 'Versión ' + version}</span>
+        {remaining !== null && <span className="font-semibold tabular-nums">
+          Tiempo restante · {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, '0')}
+        </span>}
+      </div>
+      {questions.map((question, index) => (
+        <fieldset key={question.id} disabled={busy || remaining === 0} className="rounded-xl border border-slate-200 p-3">
+          <legend className="px-1 font-semibold text-slate-900">{index + 1}. {question.prompt.replace(/^\d+\.\s+(?=¿)/, '')}{question.required ? ' *' : ''}</legend>
+          <p className="text-xs text-slate-500">{question.points} {question.points === 1 ? 'punto' : 'puntos'}</p>
+          <QuestionInput question={question} value={answers[question.id]} onChange={(value) => onChange(question.id, value)} />
+        </fieldset>
+      ))}
+      <p role="status" className="text-xs text-slate-600">{remaining === 0 ? 'Tiempo cumplido. Consultando el resultado…' : saved ? 'Borrador guardado.' : dirty ? 'Cambios pendientes de guardar.' : ''}</p>
+      <button type="submit" className={primary} disabled={!onSubmit || busy || remaining === 0}>Enviar evaluación</button>
+    </form>
+  );
+}
+
+export function PreviewSheet({ content }: { content: PreviewContent }) {
+  const [answers, setAnswers] = useState<ExamAnswers>({});
+  return <section className="glass-card space-y-4 rounded-2xl p-5 sm:p-6">
+    <h2 className="text-lg font-bold text-slate-900">Postulante de prueba</h2>
+    {content.kind === 'conformity' ? <DeclarationSheet declaration={content} />
+      : content.questions.length ? <ExamSheet questions={content.questions} version={content.version} answers={answers}
+        remaining={content.settings?.durationMinutes ? content.settings.durationMinutes * 60 : null}
+        onChange={(id, value) => setAnswers(previous => ({ ...previous, [id]: value }))} />
+      : <p>No hay preguntas configuradas.</p>}
+  </section>;
+}
 
 function ConformityForm({ initial, path, token, dni }: { initial: Conformity; path: string; token: string; dni: string }) {
   const [response, setResponse] = useState(initial.response);
-  const [answers, setAnswers] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
+  const submit = async (form: FormData, answers: string[]) => {
     setError('');
     setBusy(true);
     try {
@@ -244,53 +267,66 @@ function ConformityForm({ initial, path, token, dni }: { initial: Conformity; pa
           Declaración registrada · {response.declaration} · {response.coverage} % de temas completos
         </p>
       ) : (
-        <form className="space-y-4" onSubmit={submit}>
-          <div className="grid gap-3">
-            {initial.declaration.topics.map((topic, index) => (
-              <label key={index} className="grid items-center gap-2 rounded-lg border border-slate-200 p-3 text-sm md:grid-cols-[1fr_12rem]">
-                <span className="font-semibold">{topic}</span>
-                <select className="field-input" required value={answers[index] ?? ''} onChange={(event) => {
-                  const value = event.target.value;
-                  setAnswers((previous) => initial.declaration.topics.map((_, item) => item === index ? value : previous[item] || ''));
-                }}>
-                  <option value="">Seleccionar</option>
-                  {receptionOptions.map((value) => <option key={value}>{value}</option>)}
-                </select>
-              </label>
-            ))}
-          </div>
-          <div className="rounded-xl bg-slate-50 p-4">
-            <h3 className="font-bold text-slate-900">Declaración jurada de conformidad</h3>
-            <p className="mt-2 whitespace-pre-wrap text-sm text-slate-700">{initial.declaration.text}</p>
-          </div>
-          <label className="block text-sm font-semibold">Declaración
-            <select name="declaration" className="field-input mt-1" required>
-              <option value="">Seleccionar</option>
-              {decisions.map((value) => <option key={value}>{value}</option>)}
-            </select>
-          </label>
-          <label className="block text-sm font-semibold">Observaciones
-            <textarea name="observations" className="field-input mt-1" rows={4} maxLength={5000} />
-          </label>
-          <button type="submit" className={primary} disabled={busy}>Registrar declaración</button>
-        </form>
+        <DeclarationSheet declaration={initial.declaration} onSubmit={submit} busy={busy} />
       )}
     </section>
   );
 }
 
+function DeclarationSheet({ declaration, onSubmit, busy }: {
+  declaration: Declaration; busy?: boolean; onSubmit?: (form: FormData, answers: string[]) => void;
+}) {
+  const [answers, setAnswers] = useState<string[]>([]);
+  return (
+    <form className="space-y-4" onSubmit={(event) => {
+      event.preventDefault();
+      onSubmit?.(new FormData(event.currentTarget), answers);
+    }}>
+      <div className="grid gap-3">
+        {declaration.topics.map((topic, index) => (
+          <React.Fragment key={index}>
+            {index === 0 && declaration.commonCount > 0 && <h3 className="font-bold text-slate-900">Ítems laborales comunes</h3>}
+            {index === declaration.commonCount && <h3 className="font-bold text-slate-900">Temario de la campaña</h3>}
+            <label className="grid items-center gap-2 rounded-lg border border-slate-200 p-3 text-sm lg:grid-cols-[1fr_20rem]">
+              <span className="font-semibold">{topic}</span>
+              <select className="field-input" required value={answers[index] ?? ''} onChange={(event) => {
+                const value = event.target.value;
+                setAnswers((previous) => declaration.topics.map((_, item) => item === index ? value : previous[item] || ''));
+              }}>
+                <option value="">Seleccionar</option>
+                {Object.entries(answerLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+          </React.Fragment>
+        ))}
+      </div>
+      <div className="rounded-xl bg-slate-50 p-4">
+        <h3 className="font-bold text-slate-900">Declaración jurada de conformidad</h3>
+        <p className="mt-2 whitespace-pre-wrap text-sm text-slate-700">{declaration.text}</p>
+      </div>
+      <label className="block text-sm font-semibold">Declaración
+        <select name="declaration" className="field-input mt-1" required>
+          <option value="">Seleccionar</option>
+          {decisions.map((value) => <option key={value}>{value}</option>)}
+        </select>
+      </label>
+      <label className="block text-sm font-semibold">Observaciones
+        <textarea name="observations" className="field-input mt-1" rows={4} maxLength={5000} />
+      </label>
+      <button type="submit" className={primary} disabled={!onSubmit || busy}>Registrar declaración</button>
+    </form>
+  );
+}
+
 export default function ExecutiveCertificationForms({ kind, token }: { kind: 'exam' | 'conformity'; token: string }) {
-  const [dni, setDni] = useState('');
   const [identity, setIdentity] = useState<{ dni: string; form: Exam | Conformity }>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const path = `/public/${kind}`;
-  const identify = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const identify = async (document: string) => {
     setError('');
     setBusy(true);
     try {
-      const document = dni.trim();
       const form = await certificationAccessRequest<Exam | Conformity>(path, { token, dni: document });
       setIdentity({ dni: document, form });
     } catch (error) { setError(errorMessage(error)); }
@@ -300,8 +336,15 @@ export default function ExecutiveCertificationForms({ kind, token }: { kind: 'ex
     return kind === 'exam' ? <ExamForm initial={identity.form as Exam} path={path} token={token} dni={identity.dni} />
       : <ConformityForm initial={identity.form as Conformity} path={path} token={token} dni={identity.dni} />;
   }
+  return <IdentitySheet identify={identify} busy={busy} error={error} />;
+}
+
+export function IdentitySheet({ identify, busy, error }: {
+  identify: (document: string) => void; busy?: boolean; error?: string;
+}) {
+  const [dni, setDni] = useState('');
   return (
-    <form onSubmit={identify} className="space-y-4">
+    <form onSubmit={(event) => { event.preventDefault(); identify(dni.trim()); }} className="space-y-4">
       <h2 className="font-bold text-slate-900">Valida tu inscripción</h2>
       {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
       <label className="block text-sm font-semibold">Ingresa tu DNI <span className="text-rose-600">*</span>

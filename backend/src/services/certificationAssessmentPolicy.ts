@@ -39,7 +39,7 @@ export type ExamAnswers = z.infer<typeof examAnswersSchema>;
 export const conformitySchema = z.object({
   version: z.number().int().positive(),
   answers: z.array(z.enum(['Completo', 'Parcial', 'No recibido'])).max(100),
-  declaration: z.enum(['Conforme', 'Con observaciones', 'No conforme']),
+  declaration: z.enum(['Conforme', 'Observado', 'Con observaciones', 'No conforme']),
   observations: z.string().trim().max(5000),
 });
 

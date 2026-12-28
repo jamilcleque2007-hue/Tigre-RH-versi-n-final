@@ -371,9 +371,15 @@ const getDeclaration = async (
   return rows[0];
 };
 
-const declarationView = (campaign: CertificationCampaign, row: DeclarationVersion | undefined) => ({
-  version: row?.version ?? null, text: row?.text ?? '', topics: row?.topics ?? approvedTopics(campaign), publishedAt: asDate(row?.published_at ?? null),
-});
+const declarationView = (campaign: CertificationCampaign, row: DeclarationVersion | undefined) => {
+  const topics = row?.topics ?? approvedTopics(campaign);
+  const commonCount = assessmentSeed.commonTopics.every((topic, i) => topics[i] === topic)
+    ? assessmentSeed.commonTopics.length : 0;
+  return {
+    version: row?.version ?? null, text: row?.text ?? assessmentSeed.declaration,
+    topics, commonCount, publishedAt: asDate(row?.published_at ?? null),
+  };
+};
 
 export const getConformityLinkReady = async (client: CertificationClient, campaign: CertificationCampaign) =>
   Boolean((await getDeclaration(client, campaign))?.text.trim());
@@ -475,12 +481,18 @@ export const getAssessmentHistory = async (client: CertificationClient, generati
   };
 };
 
-export const getAssessmentPreview = async (client: CertificationClient, campaign: CertificationCampaign, kind: 'exam' | 'conformity') => {
+export const getAssessmentPreview = async (
+  client: CertificationClient, campaign: CertificationCampaign, kind: 'exam' | 'conformity', draft = false,
+) => {
   if (kind === 'conformity') return getAssessmentDeclaration(client, campaign);
-  const version = await getVersion(client, campaign);
+  const version = draft ? undefined : await getVersion(client, campaign);
   const content = version?.content ?? (await getBank(client, campaign)).draft;
   return {
     version: version?.version ?? null,
+    ...(campaign !== 'Entel Empresas RUC 10' && {
+      settings: publicSettings(content.settings),
+      blockers: version ? [] : publicationBlockers(content),
+    }),
     questions: content.questions.map(({ key: _key, reinforcement: _reinforcement, reviewGuide: _reviewGuide, ...question }) => question),
   };
 };

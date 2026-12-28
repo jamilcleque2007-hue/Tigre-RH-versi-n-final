@@ -5,6 +5,9 @@ import { certificationApi } from './certificationApi';
 import type { CertificationKind, Generation, Participant, Supervisor, Workspace } from './certificationApi';
 import { certificationStatus, ratio, ResultBadge } from './CertificationDashboard';
 import { QuestionPreview, type Question } from './CertificationEvaluations';
+import { ExecutivePreview } from './CertificationAccess';
+import type { Declaration, PreviewContent } from './ExecutiveCertificationForms';
+import { answerLabels } from './conformityOptions';
 import { Action, Badge, card, Empty, Field, formatDay, formatTime, input, Modal, Notice } from './CertificationUI';
 
 const processes: Record<CertificationKind, string> = { exam: 'Examen', conformity: 'Constancia', certification: 'Certificación' };
@@ -45,7 +48,7 @@ function LinkPreview({ group, process }: { group: Generation; process: Certifica
       {content.questions?.length === 0 && <Empty>No hay preguntas configuradas.</Empty>}
       {content.topics?.map((topic) => <div key={topic} className="rounded-xl border border-slate-200 p-3">
         <Field label={topic}><select defaultValue="" className={input}><option value="">Seleccionar</option>
-          <option>Completo</option><option>Parcial</option><option>No recibido</option>
+          {Object.values(answerLabels).map(label => <option key={label}>{label}</option>)}
         </select></Field>
       </div>)}
       {content.topics && <p className="whitespace-pre-wrap text-sm text-slate-700">{content.text || 'Declaración pendiente de publicar.'}</p>}
@@ -57,6 +60,28 @@ function LinkPreview({ group, process }: { group: Generation; process: Certifica
       </div>)}
     </>}
   </div>;
+}
+
+function ApplicantLinkPreview({ group, process }: { group: Generation; process: 'exam' | 'conformity' }) {
+  const [draft, setDraft] = useState(false);
+  const [content, setContent] = useState<PreviewContent>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    const path = `/links/${encodeURIComponent(group.id)}/${process}/preview${draft ? '?draft=1' : ''}`;
+    certificationApi<PreviewContent>(path).then(value => {
+      if (active) setContent(value);
+    }).catch((failure: Error) => { if (active) setError(failure.message); });
+    return () => { active = false; };
+  }, [group.id, process, draft]);
+  return <>
+    {process === 'exam' && (draft || content?.version) && <Action onClick={() => {
+      setContent(undefined); setError(''); setDraft(!draft);
+    }}>{draft ? 'Ver versión publicada' : 'Ver borrador guardado'}</Action>}
+    <Notice message={error} error />
+    {!content && !error && <p role="status">Cargando vista previa…</p>}
+    {content && <ExecutivePreview generation={group} campaign={group.campaign} content={content} />}
+  </>;
 }
 
 async function copyText(text: string, note: NoticeHandler, success: string) {
@@ -80,6 +105,8 @@ export function CertificationLinks({ workspace, people, generations, mutate, not
   const linkFor = (group: Generation, kind = process) => links.get(kind + ':' + group.id);
   const groupPeople = (group: Generation) => people.filter((p) => p.generationId === group.id);
   const pending = (group: Generation) => groupPeople(group).filter((p) => !hasResult(p, process));
+  const applicantPreview = workspace.permissions.manageLinks && dialog?.kind === 'preview' &&
+    (process === 'conformity' || (process === 'exam' && dialog.group.campaign !== 'Entel Empresas RUC 10'));
   const closeAndShowHistory = (person: Participant) => { setDialog(undefined); onHistory(person); };
   return <section className={`${card} space-y-4`}>
     <nav className="flex flex-wrap gap-2" aria-label="Tipos de enlace">
@@ -159,9 +186,10 @@ export function CertificationLinks({ workspace, people, generations, mutate, not
         </div>
       </article>;
     })}
-    {dialog && <Modal title={`${dialog.kind === 'preview' ? 'Vista previa' : dialog.kind === 'pending' ? 'Pendientes' : 'Participantes'} · ${processes[process]}`} onClose={() => setDialog(undefined)}>
-      <GenerationSummary generation={dialog.group} />
-      {dialog.kind === 'preview' ? <div className="space-y-3 rounded-xl border border-slate-200 p-4">
+    {dialog && <Modal wide={applicantPreview} title={`${dialog.kind === 'preview' ? 'Vista previa' : dialog.kind === 'pending' ? 'Pendientes' : 'Participantes'} · ${processes[process]}`} onClose={() => setDialog(undefined)}>
+      {!applicantPreview && <GenerationSummary generation={dialog.group} />}
+      {applicantPreview && process !== 'certification' ? <ApplicantLinkPreview group={dialog.group} process={process} />
+        : dialog.kind === 'preview' ? <div className="space-y-3 rounded-xl border border-slate-200 p-4">
         <h3 className="font-bold">Tigre RH · {processes[process]}</h3>
         <p className="text-sm text-slate-600">{process === 'certification' ? 'El supervisor verifica su cuenta y accede a sus ejecutivos asignados.' : 'El ejecutivo verifica su cuenta e ingresa su DNI para acceder a su inscripción.'}</p>
         {process === 'certification' ? <Field label="Supervisor de la campaña"><select defaultValue="" className={input}>
@@ -260,7 +288,8 @@ export function ReplacementModal({ group, workspace, onClose, mutate, busy, erro
 export function DeclarationEditor({ campaigns }: { campaigns: string[] }) {
   const [campaign, setCampaign] = useState(campaigns[0] || '');
   const [text, setText] = useState('');
-  const [version, setVersion] = useState<number | null>(null);
+  const [declaration, setDeclaration] = useState<Declaration>();
+  const [preview, setPreview] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -269,9 +298,9 @@ export function DeclarationEditor({ campaigns }: { campaigns: string[] }) {
   useEffect(() => {
     if (!activeCampaign) return;
     let active = true;
-    setText(''); setVersion(null); setError(''); setNotice('');
-    certificationApi<{ version: number | null; text: string }>(path).then((response) => {
-      if (active) { setText(response.text || ''); setVersion(response.version); }
+    setText(''); setDeclaration(undefined); setPreview(false); setError(''); setNotice('');
+    certificationApi<Declaration>(path).then((response) => {
+      if (active) { setText(response.text || ''); setDeclaration(response); }
     }).catch((failure: Error) => { if (active) setError(failure.message); });
     return () => { active = false; };
   }, [activeCampaign, path]);
@@ -280,9 +309,8 @@ export function DeclarationEditor({ campaigns }: { campaigns: string[] }) {
     <form className="mt-3 space-y-3" onSubmit={async (event) => {
       event.preventDefault(); setBusy(true); setError(''); setNotice('');
       try {
-        await certificationApi(path, { text: text.trim() }, 'PUT');
-        const saved = await certificationApi<{ version: number | null; text: string }>(path);
-        setVersion(saved.version);
+        const saved = await certificationApi<Declaration>(path, { text: text.trim() }, 'PUT');
+        setDeclaration(saved);
         setText(saved.text);
         setNotice('Se publicó el texto de la declaración.');
       } catch (failure) { setError(failure instanceof Error ? failure.message : 'No se pudo guardar la declaración.'); }
@@ -291,11 +319,18 @@ export function DeclarationEditor({ campaigns }: { campaigns: string[] }) {
       <Field label="Campaña"><select className={input} value={activeCampaign || ''} disabled={busy} onChange={(event) => setCampaign(event.target.value)}>
         {campaigns.map((name) => <option key={name}>{name}</option>)}
       </select></Field>
-      {version && <Badge color="violet">Versión {version}</Badge>}
+      {declaration?.version && <Badge color="violet">Versión {declaration.version}</Badge>}
       <Field label="Texto final de la declaración"><textarea className={input} rows={5} required value={text} disabled={busy} onChange={(event) => setText(event.target.value)} /></Field>
       <Notice message={error} error /><Notice message={notice} />
-      <Action type="submit" primary disabled={busy || !text.trim() || !activeCampaign}>Publicar texto</Action>
+      <div className="flex flex-wrap gap-2">
+        <Action disabled={busy || !declaration} onClick={() => setPreview(true)}>Vista previa</Action>
+        <Action type="submit" primary disabled={busy || !text.trim() || !activeCampaign || !declaration}>Publicar texto</Action>
+      </div>
     </form>
+    {preview && declaration && <Modal wide title="Vista previa · Constancia" onClose={() => setPreview(false)}>
+      <ExecutivePreview campaign={activeCampaign} content={{ ...declaration, kind: 'conformity', text,
+        version: declaration.text === text ? declaration.version : null }} />
+    </Modal>}
   </details>;
 }
 

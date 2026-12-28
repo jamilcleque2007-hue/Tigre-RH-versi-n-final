@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from 'lucide-react';
+import { ExecutivePreview } from './CertificationAccess';
 import { certificationApi } from './certificationApi';
 import { Action, Badge, card, Empty, Field, formatTime, input, Modal, Notice } from './CertificationUI';
 
@@ -209,7 +210,9 @@ export default function CertificationEvaluations({ campaigns, writable, canManag
         {canConfigure && <Action disabled={busy || dirty || bank.blockers.length > 0} onClick={() => void save(true)}>Publicar contenido</Action>}
       </div>
       {preview && <Modal title={`Vista previa · ${activeCampaign}`} onClose={() => setPreview(false)}>
-        {draft.questions.map((q, index) => <Fragment key={q.id}><QuestionPreview question={q} index={index} /></Fragment>)}
+        {canManage && activeCampaign !== 'Entel Empresas RUC 10'
+          ? <ExecutivePreview campaign={activeCampaign} content={{ kind: 'exam', version: null, questions: draft.questions, settings: draft.settings }} />
+          : draft.questions.map((q, index) => <Fragment key={q.id}><QuestionPreview question={q} index={index} /></Fragment>)}
       </Modal>}
     </>}
   </section>;

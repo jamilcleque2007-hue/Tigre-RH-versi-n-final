@@ -113,6 +113,13 @@ const migrate = async () => {
           randomize: false, showScore: false, allowRecovery: false,
         },
       })]);
+      // The complete declaration is independent of the exam. Keep all existing versions.
+      await client.query(`
+        INSERT INTO tigre_rh.cert_declaration_version (campaign, version, text, topics, published_by)
+        SELECT $1, 1, $2, $3::jsonb, 'TigreRH_Examenes_Constancias.json'
+        WHERE NOT EXISTS (SELECT 1 FROM tigre_rh.cert_declaration_version WHERE campaign = $1)
+        ON CONFLICT (campaign, version) DO NOTHING
+      `, [campaign.campaign, assessmentSeed.declaration, JSON.stringify([...assessmentSeed.commonTopics, ...campaign.topics])]);
     }
     await client.query('COMMIT');
   } catch (error) {
