@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from 'react';
-import { ClipboardCheck, Copy, ExternalLink, Eye, UserCheck } from 'lucide-react';
+import { ClipboardCheck, Copy, ExternalLink, Eye, Pencil, UserCheck } from 'lucide-react';
 import { certificationScore } from '../../../backend/src/services/certificationPolicy';
 import { certificationApi } from './certificationApi';
 import type { CertificationKind, Generation, Participant, Supervisor, Workspace } from './certificationApi';
@@ -93,8 +93,9 @@ async function copyText(text: string, note: NoticeHandler, success: string) {
   }
 }
 
-export function CertificationLinks({ workspace, people, generations, mutate, notify, openReplacement, onHistory, busy }: {
+export function CertificationLinks({ workspace, people, generations, mutate, notify, editExam, openReplacement, onHistory, busy }: {
   workspace: Workspace; people: Participant[]; generations: Generation[]; mutate: Mutate;
+  editExam?: (group: Generation) => void;
   notify: NoticeHandler; openReplacement: (group: Generation) => void; onHistory: (person: Participant) => void; busy: boolean;
 }) {
   const [process, setProcess] = useState<CertificationKind>('exam');
@@ -146,6 +147,9 @@ export function CertificationLinks({ workspace, people, generations, mutate, not
                     onClick={() => { setProcess(kind); setDialog({ group, kind: 'preview' }); }}>
                     <Eye size={14} /> Vista previa
                   </button>}
+                  {kind === 'exam' && editExam && <button type="button" aria-label={'Editar examen · ' + group.code}
+                    className="mb-2 flex items-center gap-1 font-semibold text-violet-700 hover:underline"
+                    onClick={() => editExam(group)}><Pencil size={14} /> Editar examen</button>}
                   {workspace.permissions.manageLinks && link
                     ? <button type="button" disabled={busy} aria-label={(link.enabled ? 'Deshabilitar ' : 'Habilitar ') + label}
                       className={`rounded-full border px-3 py-1 text-[10px] font-bold uppercase disabled:opacity-50 ${link.enabled ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}
@@ -180,6 +184,9 @@ export function CertificationLinks({ workspace, people, generations, mutate, not
             <Copy className="h-3.5 w-3.5" /> Copiar enlace
           </Action>}
           <Action onClick={() => setDialog({ group, kind: 'preview' })}><Eye className="h-3.5 w-3.5" /> Vista previa</Action>
+          {process === 'exam' && editExam && <Action onClick={() => editExam(group)}>
+            <Pencil className="h-3.5 w-3.5" /> Editar examen
+          </Action>}
           <Action onClick={() => setDialog({ group, kind: 'people' })}>Participantes</Action>
           <Action onClick={() => setDialog({ group, kind: 'pending' })}>Pendientes ({pending(group).length})</Action>
           {workspace.permissions.manageLinks && link && <Action primary disabled={busy} onClick={() => void mutate(

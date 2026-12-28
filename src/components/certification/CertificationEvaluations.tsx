@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Copy, Pencil, Plus, Trash2 } from 'lucide-react';
 import { ExecutivePreview } from './CertificationAccess';
 import { certificationApi } from './certificationApi';
 import { Action, Badge, card, Empty, Field, formatTime, input, Modal, Notice } from './CertificationUI';
@@ -150,15 +150,20 @@ export default function CertificationEvaluations({ campaigns, writable, canManag
         <span className="text-sm">{draft.questions.length} preguntas · {draft.questions.reduce((sum, q) => sum + q.points, 0)} de 20 puntos</span>
         {bank.versions.length > 0 && <span className="text-xs text-slate-500">Versión {bank.versions[0].version} publicada {formatTime(bank.versions[0].publishedAt)}</span>}
       </div>
-      {bank.blockers.length > 0 && <ul className="list-inside list-disc space-y-1 rounded-xl bg-amber-50 p-3 text-xs text-amber-950">
-        {bank.blockers.map((item) => <li key={item}>{item}</li>)}
-      </ul>}
+      {bank.blockers.length > 0 && <details open={bank.blockers.length <= 5} className="rounded-xl bg-amber-50 p-3 text-xs text-amber-950">
+        <summary className="cursor-pointer font-semibold">Pendientes para publicar ({bank.blockers.length})</summary>
+        <ul className="mt-2 list-inside list-disc space-y-1">{bank.blockers.map((item) => <li key={item}>{item}</li>)}</ul>
+      </details>}
       <div className="grid items-start gap-4 xl:grid-cols-[16rem_1fr]">
         <nav aria-label="Preguntas del borrador" className="max-h-[38rem] space-y-1 overflow-y-auto rounded-xl border border-slate-200 p-2">
           {draft.questions.length === 0 && <Empty>Sin preguntas cargadas.</Empty>}
           {draft.questions.map((item, i) => <button type="button" key={item.id} aria-current={selected === i ? 'true' : undefined}
             className={`block w-full rounded-lg px-3 py-2 text-left text-xs ${selected === i ? 'bg-violet-100 font-semibold text-violet-900' : 'hover:bg-slate-50'}`}
-            onClick={() => setSelected(i)}>{i + 1}. {item.prompt || 'Sin enunciado'}</button>)}
+            title={canEdit ? `Editar pregunta ${i + 1} y su respuesta` : undefined}
+            onClick={() => setSelected(i)}>
+            {canEdit && <Pencil className="mr-1 inline-block h-3.5 w-3.5 text-violet-700" />}
+            {i + 1}. {item.prompt || 'Sin enunciado'}
+          </button>)}
           {canEdit && <Action className="w-full" onClick={() => editQuestions([...draft.questions, newQuestion()], draft.questions.length)}>
             <Plus className="h-4 w-4" /> Agregar pregunta
           </Action>}

@@ -8,11 +8,11 @@ import CertificationEvaluations from './CertificationEvaluations';
 import CertificationHistoricalImport from './CertificationHistoricalImport';
 import CertificationHistory, { criterionNames } from './CertificationHistory';
 import { AccessModal, AssignModal, CertificationLinks, CoordinatorScopeModal, CorrectionModal, DeclarationEditor, GenerationSummary, ReplacementModal } from './CertificationActions';
-import { Action, Badge, card, Empty, Field, formatDay, input, localDate, Multiselect, Notice } from './CertificationUI';
+import { Action, Badge, card, Empty, Field, formatDay, input, localDate, Modal, Multiselect, Notice } from './CertificationUI';
 
 const tabs = ['Dashboard', 'Enlaces', 'Evaluaciones', 'Conformidades', 'Certificaciones'] as const;
 type Tab = typeof tabs[number];
-type Dialog = { kind: 'assign' | 'replacement' | 'identity'; group: Generation }
+type Dialog = { kind: 'assign' | 'replacement' | 'identity' | 'editExam'; group: Generation }
   | { kind: 'history' | 'correction'; person: Participant }
   | { kind: 'historical' | 'scope' };
 const initialFilters: CertificationFilters = { campaigns: [], trainerIds: [] };
@@ -85,15 +85,10 @@ export default function CertificationCenter({ currentUser }: { currentUser: User
       if (!ids.has(person.generationId)) return false;
       if (filters.supervisorId && (person.certification?.supervisorId || person.supervisorId) !== filters.supervisorId) return false;
       if (filters.status && certificationStatus(person) !== filters.status) return false;
-      if (search && !searchable(person.name).includes(search) && !identitySearch(person, search)) return false;
-      const completed = person.certification?.completedAt;
-      const date = tab === 'Enlaces' && completed?.length === 10 ? completed : localDate(completed);
-      if ((filters.certificationFrom || filters.certificationTo) && !date) return false;
-      return (!filters.certificationFrom || date >= filters.certificationFrom) &&
-        (!filters.certificationTo || date <= filters.certificationTo);
+      return !search || searchable(person.name).includes(search) || identitySearch(person, search);
     });
     const matchingGroups = new Set(people.map((person) => person.generationId));
-    const participantFiltered = filters.supervisorId || filters.status || search || filters.certificationFrom || filters.certificationTo;
+    const participantFiltered = filters.supervisorId || filters.status || search;
     return { people, generations: participantFiltered ? groups.filter((group) => matchingGroups.has(group.id)) : groups };
   }, [workspace, filters, tab, linkGroups]);
 
@@ -163,14 +158,11 @@ export default function CertificationCenter({ currentUser }: { currentUser: User
             <Field label="Desde"><input className={input} type="date" value={filters.trainingFrom || ''} max={filters.trainingTo || undefined} onChange={(event) => patchFilter({ trainingFrom: event.target.value })} /></Field>
             <Field label="Hasta"><input className={input} type="date" value={filters.trainingTo || ''} min={filters.trainingFrom || undefined} onChange={(event) => patchFilter({ trainingTo: event.target.value })} /></Field>
           </fieldset>
-          <fieldset className="grid min-w-0 grid-cols-2 gap-2"><legend className="mb-1 text-xs font-semibold text-slate-700">Fechas de certificación efectiva</legend>
-            <Field label="Desde"><input className={input} type="date" value={filters.certificationFrom || ''} max={filters.certificationTo || undefined} onChange={(event) => patchFilter({ certificationFrom: event.target.value })} /></Field>
-            <Field label="Hasta"><input className={input} type="date" value={filters.certificationTo || ''} min={filters.certificationFrom || undefined} onChange={(event) => patchFilter({ certificationTo: event.target.value })} /></Field>
-          </fieldset>
         </div>
       </section>
       {tab === 'Dashboard' && <CertificationDashboard {...visible} onOpen={(generationId) => { patchFilter({ generationId }); setTab('Certificaciones'); }} />}
       {tab === 'Enlaces' && <CertificationLinks {...visible} workspace={workspace} busy={busy} mutate={mutate} notify={notify}
+        editExam={workspace.permissions.editExams ? (group) => setDialog({ kind: 'editExam', group }) : undefined}
         openReplacement={(group) => setDialog({ kind: 'replacement', group })} onHistory={openHistory} />}
       {tab === 'Evaluaciones' && <CertificationEvaluations campaigns={filters.campaigns.length ? workspace.campaigns.filter((name) => filters.campaigns.includes(name)) : workspace.campaigns}
         writable={workspace.permissions.editExams} canManage={workspace.permissions.manageLinks} onChange={refresh} />}
@@ -193,6 +185,11 @@ export default function CertificationCenter({ currentUser }: { currentUser: User
         <PeopleTable title="Certificación por ejecutivo" people={visible.people} workspace={workspace} generations={generationMap}
           onHistory={openHistory} onCorrect={(person) => setDialog({ kind: 'correction', person })} />
       </>}
+      {dialog?.kind === 'editExam' && workspace.permissions.editExams && <Modal wide title={`Editar examen · ${dialog.group.campaign}`} onClose={close}>
+        <p className="text-sm text-slate-600">Selecciona una pregunta, indica la respuesta correcta y guarda el borrador. Todas las generaciones de esta campaña comparten el examen.</p>
+        <CertificationEvaluations campaigns={[dialog.group.campaign]} writable={workspace.permissions.editExams}
+          canManage={workspace.permissions.manageLinks} onChange={refresh} />
+      </Modal>}
       {dialog?.kind === 'assign' && <AssignModal group={dialog.group} people={visible.people.filter((p) => p.generationId === dialog.group.id)}
         supervisors={workspace.supervisors} onClose={close} mutate={mutate} busy={busy} error={dialogError} />}
       {dialog?.kind === 'replacement' && <ReplacementModal group={dialog.group} workspace={workspace} onClose={close} mutate={mutate} busy={busy} error={dialogError} />}

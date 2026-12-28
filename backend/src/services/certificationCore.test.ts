@@ -233,9 +233,20 @@ if (!database) {
     assert.equal((await call(`/links/${initial}/conformity`, { uid: admin, body: { enabled: true } })).token, conformity);
     const attempt = (await call('/public/exam/start', { uid: executive, token: initialExam, dni, body: {} })).attempt;
     await call(`/public/exam/attempts/${attempt.id}/submit`, { uid: executive, token: initialExam, dni, body: { answers: { fixture: [0] } } });
-    const updated = await call(bankPath, { uid: admin, method: 'PUT', body: {
-      revision: draft.revision, draft: { ...fixtureDraft, questions: fixtureDraft.questions.map((item) => ({ ...item, key: [1] })) },
-    } });
+    const edit = { revision: draft.revision, draft: {
+      questions: fixtureDraft.questions.map((item) => ({ ...item, key: [1] })),
+      settings: { ...fixtureDraft.settings, passingScore: 12 },
+    } };
+    for (const uid of [coordinator, substitute]) {
+      await call(bankPath, { uid, method: 'PUT', body: edit, expected: 403 });
+    }
+    const updated = await call(bankPath, { uid: trainer, method: 'PUT', body: edit });
+    const saved = await call(bankPath, { uid: admin }) as CoreResponse & { draft: typeof fixtureDraft };
+    assert.deepEqual(saved.draft.questions[0].key, [1]);
+    assert.deepEqual(saved.draft.settings, fixtureDraft.settings);
+    const restricted = await call(bankPath, { uid: coordinator }) as typeof saved;
+    assert.equal(restricted.draft.questions[0].key, null);
+    await call(`${bankPath}/publish`, { uid: trainer, body: { revision: updated.revision }, expected: 403 });
     await call(`${bankPath}/publish`, { uid: admin, body: { revision: updated.revision } });
 
     let previousToken = initialExam;

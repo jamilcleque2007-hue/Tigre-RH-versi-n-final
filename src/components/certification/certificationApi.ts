@@ -69,7 +69,7 @@ export interface Participant {
 }
 export interface CertificationFilters {
   campaigns: string[]; trainerIds: string[]; generationId?: string; supervisorId?: string; status?: string;
-  query?: string; trainingFrom?: string; trainingTo?: string; certificationFrom?: string; certificationTo?: string;
+  query?: string; trainingFrom?: string; trainingTo?: string;
 }
 export interface Permissions {
   manageLinks: boolean; manageReplacements: boolean; manageIdentities: boolean; assign: boolean;
