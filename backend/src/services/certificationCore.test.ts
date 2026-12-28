@@ -7,7 +7,7 @@ import { certificationScore, latestCertificationEnrollment, normalizeCertificati
 import forms from './TigreRH_Examenes_Constancias.json' with { type: 'json' };
 import type { CertificationClient } from './certificationStore.js';
 
-type Group = { id: string };
+type Group = { id: string; startDate: string };
 type Attempt = { id: string; number: number; total?: number; questions: { key?: number[] }[] };
 type CoreResponse = {
   generation: Group; generations: Group[]; token: string; participants: { id: string; generationId: string; phone?: string; conformity?: { status: string } }[]; revision: number;
@@ -88,7 +88,7 @@ if (!database) {
   await session(initial, '2024-01-01');
   await Promise.all([ensureCertificationSchema(), ensureCertificationSchema()]);
   await ensureCertificationAssessmentSchema();
-  await session(initial, '2024-01-01');
+  await session(initial, '2024-01-01T00:00:00.000Z');
   const secondary = fixtureId('generation-2');
   await session(secondary, '2024-02-01');
   const links = (await pg.query<{ enabled: boolean; token: string }>(
@@ -137,6 +137,11 @@ if (!database) {
     assert.ok(repaired.every(link => link.token && !link.enabled));
     const originalLink = (await panelLinks()).find(link => link.generationId === initial && link.kind === 'certification')!;
     await call('/access/metadata', { token: originalLink.token, expected: 404 });
+    await call('/access/metadata', { token: 'incompleto', expected: 404 });
+    await call('/access/metadata', { token: randomUUID(), expected: 404 });
+    const closedPreview = await call(`/links/${initial}/exam/preview?draft=1`, { uid: admin });
+    assert.equal(closedPreview.generation.id, initial);
+    await call(`/links/${initial}/exam/preview?draft=1`, { uid: trainer, expected: 403 });
     const certificationLink = `/links/${initial}/certification`;
     for (const uid of [trainer, coordinator]) await call(certificationLink, { uid, body: { enabled: true }, expected: 403 });
     await call('/export', { uid: trainer, body: { participantIds: [sample[0].id] }, expected: 403 });
@@ -154,7 +159,18 @@ if (!database) {
     }
     const { token } = await call(certificationLink, { uid: admin, body: { enabled: true } });
     assert.equal(token, originalLink.token);
-    assert.equal((await call('/access/metadata', { token })).generation.id, initial);
+    for (const date of ['2024-01-01T00:00:00.000Z', '01/01/2024', '2024-01-01 00:00:00']) {
+      await session(initial, date);
+      const { generation } = await call('/access/metadata', { token });
+      assert.equal(generation.id, initial);
+      assert.equal(generation.startDate, '2024-01-01');
+    }
+    for (const date of ['2024-02-31', '2024-01-01 inválida', '', '2099-01-01T00:00:00.000Z']) {
+      await session(initial, date);
+      await call('/access/metadata', { token, expected: 404 });
+      await call('/access/supervisors', { uid: supervisorA, token, expected: 404 });
+    }
+    await session(initial, '2024-01-01T00:00:00.000Z');
     await call(`/links/${initial}/exam`, { uid: admin, body: { enabled: true }, expected: 422 });
     assert.equal((await call('/access/metadata', { token })).generation.id, initial);
     await call('/access/supervisors', { token, expected: 401 });
@@ -202,8 +218,15 @@ if (!database) {
     await call(`/declaration/${encodeURIComponent(campaignName)}`, { uid: admin, method: 'PUT', body: { text: 'Constancia ficticia de capacitación.' } });
     const conformity = (await call(`/links/${initial}/conformity`, { uid: admin, body: { enabled: true } })).token;
     assert.notEqual(conformity, initialExam);
-    assert.equal((await call('/access/metadata', { token: conformity })).generation.id, initial);
+    assert.equal((await call(certificationLink, { uid: admin, body: { enabled: true } })).token, token);
+    for (const [kind, activeToken] of [['exam', initialExam], ['conformity', conformity], ['certification', token]]) {
+      const metadata = await call('/access/metadata', { token: activeToken }) as CoreResponse & { kind: string };
+      assert.equal(metadata.generation.id, initial);
+      assert.equal(metadata.kind, kind);
+    }
     const dni = sample[0].dni;
+    await call('/public/exam', { uid: executive, token: conformity, dni, expected: 404 });
+    await call('/public/conformity', { uid: executive, token: initialExam, dni, expected: 404 });
     await call('/public/conformity', { uid: executive, token: conformity, dni });
     await call(`/links/${initial}/conformity`, { uid: admin, body: { enabled: false } });
     await call('/access/metadata', { token: conformity, expected: 404 });

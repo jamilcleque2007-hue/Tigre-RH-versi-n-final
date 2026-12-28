@@ -6,9 +6,25 @@ interface Supervisor { id: string; name: string }
 interface Result { scores: number[]; score: number; status: string; feedback: string }
 type Participant = AccessParticipant & { certification?: Result | null };
 
-export default function SupervisorCertificationForm({ token }: { token: string }) {
-  const [supervisors, setSupervisors] = useState<Supervisor[]>();
-  const [supervisorId, setSupervisorId] = useState('');
+const previewSupervisors = [
+  { id: 'demo-a', name: 'Supervisor de prueba A' },
+  { id: 'demo-b', name: 'Supervisor de prueba B' },
+];
+const previewPeople: Record<string, Participant[]> = {
+  'demo-a': [
+    { id: 'demo-1', name: 'Ejecutivo de prueba 1', dni: '00000001', profile: 'Ejecutivo comercial' },
+    { id: 'demo-2', name: 'Ejecutivo de prueba 2', dni: '00000002', profile: 'Ejecutivo comercial' },
+  ],
+  'demo-b': [
+    { id: 'demo-3', name: 'Ejecutivo de prueba 3', dni: '00000003', profile: 'Ejecutivo comercial' },
+  ],
+};
+
+type SupervisorFormProps = { token: string; preview?: false } | { preview: true; token?: never };
+
+export default function SupervisorCertificationForm({ token, preview }: SupervisorFormProps) {
+  const [supervisors, setSupervisors] = useState<Supervisor[] | undefined>(preview ? previewSupervisors : undefined);
+  const [supervisorId, setSupervisorId] = useState(preview ? previewSupervisors[0].id : '');
   const [people, setPeople] = useState<Participant[]>([]);
   const [selectedId, setSelectedId] = useState('');
   const [scores, setScores] = useState<number[]>([]);
@@ -19,6 +35,7 @@ export default function SupervisorCertificationForm({ token }: { token: string }
   const [loadingQueue, setLoadingQueue] = useState(false);
 
   useEffect(() => {
+    if (preview) return;
     let current = true;
     certificationAccessRequest<{ supervisors: Supervisor[] }>('/access/supervisors', { token })
       .then(({ supervisors }) => {
@@ -28,7 +45,7 @@ export default function SupervisorCertificationForm({ token }: { token: string }
       })
       .catch((error: Error) => { if (current) setError(error.message); });
     return () => { current = false; };
-  }, [token]);
+  }, [token, preview]);
 
   const selectParticipant = (participant?: Participant) => {
     setSelectedId(participant?.id ?? '');
@@ -38,6 +55,12 @@ export default function SupervisorCertificationForm({ token }: { token: string }
 
   useEffect(() => {
     if (!supervisorId) return;
+    if (preview) {
+      const participants = previewPeople[supervisorId];
+      setPeople(participants);
+      selectParticipant(participants[0]);
+      return;
+    }
     let current = true;
     setError('');
     setNotice('');
@@ -52,7 +75,7 @@ export default function SupervisorCertificationForm({ token }: { token: string }
       .catch((error: Error) => { if (current) setError(error.message); })
       .finally(() => { if (current) setLoadingQueue(false); });
     return () => { current = false; };
-  }, [supervisorId, token]);
+  }, [supervisorId, token, preview]);
 
   const selected = people.find((item) => item.id === selectedId);
   const done = people.filter((item) => item.certification).length;
@@ -63,7 +86,7 @@ export default function SupervisorCertificationForm({ token }: { token: string }
 
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!selected || busy || !scoreValid || selected.certification) return;
+    if (preview || !selected || busy || !scoreValid || selected.certification) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -148,7 +171,7 @@ export default function SupervisorCertificationForm({ token }: { token: string }
               </label>
               {!selected.certification && (
                 <button type="submit" className="rounded-xl bg-indigo-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
-                  disabled={busy || !scoreValid}>
+                  disabled={preview || busy || !scoreValid}>
                   {busy ? 'Guardando…' : 'Guardar evaluación'}
                 </button>
               )}

@@ -3,7 +3,7 @@ import type { AuthenticatedRequest, AuthenticatedUser } from '../utils/authMiddl
 import { getPostgresPool } from '../postgres.js';
 import { ensureCertificationSchema } from './certificationSchema.js';
 import {
-  certificationKey, latestCertificationEnrollment, limaCertificationDate, normalizeCertificationDni,
+  certificationKey, certificationTokenPattern, latestCertificationEnrollment, limaCertificationDate, normalizeCertificationDni,
   resolveCertificationCampaign, type CertificationCampaign, type CertificationGeneration,
   type CertificationKind, type CertificationParticipant, type CertificationReplacement,
 } from './certificationPolicy.js';
@@ -66,12 +66,23 @@ const isCancelledRecord = (source: Record<string, unknown>) =>
 const getSourceCoordinatorIds = (data: Record<string, unknown>) =>
   ids(data.coordinador_id, data.coordinador_ids, data.coordinador_uid);
 
+// La capacitación se agenda por día civil. Un timestamp de medianoche no debe moverla al día anterior.
+const sessionDay = (value: unknown) => {
+  const raw = text(value);
+  const local = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(raw);
+  const iso = /^(\d{4}-\d{2}-\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/.exec(raw);
+  const day = local ? [local[3], local[2].padStart(2, '0'), local[1].padStart(2, '0')].join('-') : iso?.[1];
+  if (!day || (iso && !Number.isFinite(Date.parse(raw)))) return '';
+  const parsed = new Date(day + 'T00:00:00Z');
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === day ? day : '';
+};
+
 const rosterGeneration = (id: string, data: Record<string, unknown>): CertificationGeneration | null => {
   const campaign = resolveCertificationCampaign(data.campaña || data.campana);
   if (!campaign || isCancelledRecord(data)) return null;
   return {
     id, campaign, code: text(data.generation_code || data.nombre_generacion || id),
-    startDate: text(data.fecha_inicio), endDate: text(data.fecha_fin),
+    startDate: sessionDay(data.fecha_inicio), endDate: sessionDay(data.fecha_fin),
     trainerIds: ids(data.formador_id, data.formador_ids, data.formador_capacitacion_inicial_ids, data.formador_ojt_ids),
     trainerName: text(data.formador_nombre) || ids(data.formador_nombres, data.formador_capacitacion_inicial_nombres, data.formador_ojt_nombres).join(', '),
     coordinatorIds: getSourceCoordinatorIds(data),
@@ -115,7 +126,7 @@ export const listCertificationRoster = async (client: CertificationClient, docum
       coordinatorIds: getSourceCoordinatorIds(payload),
       sourcePersonId: text(payload.selection_applicant_id || payload.persona_id || payload.ejecutivo_id),
       isPeruvianDni: isDniRecord(payload),
-      startDate: text(source.fecha_inicio),
+      startDate: sessionDay(source.fecha_inicio),
       cancelled: isCancelledRecord(payload) || isCancelledRecord(source),
     });
   }
@@ -238,7 +249,6 @@ export const recordCertificationActivity = async (client: CertificationClient, d
 };
 
 type CertificationLink = { generationId: string; kind: CertificationKind; token: string; enabled: boolean };
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const attempts = new Map<string, { expires: number; count: number }>();
 
@@ -252,20 +262,20 @@ export const limitCertificationAccess = (key: string, limit = 80) => {
 };
 
 const readPublicLink = async (client: CertificationClient, token: string, kind?: CertificationKind) => {
-  if (!uuid.test(token)) throw new CertificationError(404, 'Enlace no disponible.');
+  if (!certificationTokenPattern.test(token)) throw new CertificationError(404, 'El enlace está incompleto o no es válido.');
   const result = await client.query<CertificationLink>(
     `SELECT generation_id AS "generationId",kind,token::text,enabled
      FROM tigre_rh.certification_links WHERE token=$1::uuid AND enabled FOR SHARE`, [token],
   );
   const link = result.rows[0];
-  if (!link || (kind && link.kind !== kind)) throw new CertificationError(404, 'Enlace no disponible.');
+  if (!link || (kind && link.kind !== kind)) throw new CertificationError(404, 'El enlace está cerrado o no es válido. Solicita el enlace habilitado a Formación.');
   const { rows } = await client.query<{ payload: Record<string, unknown> }>(
     "SELECT payload FROM tigre_rh.current_documents WHERE collection_name='sessions' AND document_id=$1 AND NOT is_deleted", [link.generationId],
   );
   const generation = rows[0] && rosterGeneration(link.generationId, rows[0].payload);
-  if (!generation || !/^\d{4}-\d{2}-\d{2}$/.test(generation.startDate) || generation.startDate > limaCertificationDate()) {
-    throw new CertificationError(404, 'Enlace no disponible.');
-  }
+  if (!generation) throw new CertificationError(404, 'La generación ya no está disponible.');
+  if (!generation.startDate) throw new CertificationError(404, 'Formación debe verificar la fecha de inicio de la generación.');
+  if (generation.startDate > limaCertificationDate()) throw new CertificationError(404, 'La capacitación aún no ha comenzado.');
   return { link, generation };
 };
 

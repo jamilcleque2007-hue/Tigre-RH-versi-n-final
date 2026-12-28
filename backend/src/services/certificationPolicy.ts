@@ -2,6 +2,7 @@ export const certificationCampaigns = ['Entel Empresas RUC 10', 'Entel Empresas 
 export type CertificationCampaign = typeof certificationCampaigns[number];
 export const certificationKinds = ['exam', 'conformity', 'certification'] as const;
 export type CertificationKind = typeof certificationKinds[number];
+export const certificationTokenPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type CertificationGeneration = {
   id: string;

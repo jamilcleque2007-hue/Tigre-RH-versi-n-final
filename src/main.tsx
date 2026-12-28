@@ -1,11 +1,25 @@
-import {Component, lazy, StrictMode, Suspense, type ReactNode} from 'react';
+import {Component, lazy, StrictMode, Suspense, useSyncExternalStore, type ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
+import {certificationTokenPattern} from '../backend/src/services/certificationPolicy';
 import App from './App.tsx';
 import './index.css';
 
-const certificationEntry = /^\/certificacion\/?$/.test(window.location.pathname);
-const certificationToken = window.location.hash.slice(1);
+const certificationEntry = /^\/certificacion(?:\/([^/]+))?\/?$/.exec(window.location.pathname);
+const legacyToken = certificationEntry?.[1];
+if (legacyToken && certificationTokenPattern.test(legacyToken)) {
+  window.history.replaceState(null, '', '/certificacion/#' + legacyToken);
+}
 const CertificationAccess = lazy(() => import('./components/certification/CertificationAccess'));
+
+function subscribeToLink(change: () => void) {
+  window.addEventListener('hashchange', change);
+  return () => window.removeEventListener('hashchange', change);
+}
+
+function CertificationEntry() {
+  const token = useSyncExternalStore(subscribeToLink, () => window.location.hash.slice(1));
+  return <CertificationAccess key={token} token={token} />;
+}
 
 class AppErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean; message: string }> {
   state = { failed: false, message: '' };
@@ -48,7 +62,7 @@ createRoot(document.getElementById('root')!).render(
     <AppErrorBoundary>
       {certificationEntry ? (
         <Suspense fallback={<p role="status" className="p-6 text-sm text-slate-600">Cargando enlace…</p>}>
-          <CertificationAccess token={certificationToken} />
+          <CertificationEntry />
         </Suspense>
       ) : <App />}
     </AppErrorBoundary>

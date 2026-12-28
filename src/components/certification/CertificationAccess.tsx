@@ -1,5 +1,6 @@
 import React, { useEffect, useState, type FormEvent } from 'react';
 import { ShieldCheck } from 'lucide-react';
+import { certificationTokenPattern } from '../../../backend/src/services/certificationPolicy';
 import BrandLogo from '../BrandLogo';
 import { loginWithUsername, logoutFirebase, subscribeToAuthChanges } from '../../services/firebase/authService';
 import type { User } from '../../types';
@@ -20,8 +21,8 @@ export default function CertificationAccess({ token }: { token: string }) {
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let current = true;
-    if (!/^[a-f0-9-]{36}$/i.test(token)) {
-      setLoadError('Enlace no disponible.');
+    if (!certificationTokenPattern.test(token)) {
+      setLoadError('El enlace está incompleto o no es válido. Copia la dirección completa desde Enlaces.');
       return;
     }
     certificationAccessRequest<AccessInfo>('/access/metadata', { token })
@@ -85,10 +86,7 @@ export default function CertificationAccess({ token }: { token: string }) {
 function AccessHeader({ onChangeAccount }: { onChangeAccount?: () => void }) {
   return (
     <header className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-5">
-      <div className="flex flex-wrap items-center gap-3">
-        <BrandLogo className="h-10 w-10" />
-        <p className="text-2xl font-bold text-slate-900">Tigre <span className="text-violet-600">RH</span></p>
-      </div>
+      <BrandLogo />
       {!onChangeAccount && <span className="rounded-full bg-indigo-50 px-3 py-1 text-[10px] font-bold text-indigo-700">CALIDAD &amp; FDR</span>}
       {onChangeAccount && (
         <button type="button" className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700"
@@ -129,6 +127,23 @@ function AccessLogin({ onLogin, busy }: { onLogin?: (event: FormEvent<HTMLFormEl
       <button type="submit" disabled={!onLogin || busy} className="w-full rounded-xl bg-gradient-to-r from-fuchsia-600 to-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">Ingresar</button>
     </form>
   );
+}
+
+export function SupervisorPreview({ generation }: { generation: AccessGeneration }) {
+  const [login, setLogin] = useState(false);
+  return <>
+    <div className="flex flex-wrap items-center gap-2">
+      <Badge color="violet">Vista previa</Badge>
+      <span className="mr-auto text-xs text-slate-600">Supervisores y ejecutivos de prueba. Las evaluaciones no se guardan.</span>
+      <Action primary={login} aria-pressed={login} onClick={() => setLogin(true)}>Ingreso</Action>
+      <Action primary={!login} aria-pressed={!login} onClick={() => setLogin(false)}>Formulario</Action>
+    </div>
+    <section className={login ? 'mx-auto max-w-2xl rounded-2xl border border-slate-200 bg-white p-5 sm:p-8' : 'sm:px-3'}>
+      <AccessHeader onChangeAccount={login ? undefined : () => setLogin(true)} />
+      <AccessDetails kind="certification" generation={generation} campaign={generation.campaign} />
+      {login ? <AccessLogin /> : <SupervisorCertificationForm preview />}
+    </section>
+  </>;
 }
 
 export function ExecutivePreview({ content, campaign, generation }: {

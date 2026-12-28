@@ -10,7 +10,7 @@ export const certificationAccessRequest = async <T>(path: string, options: {
   body?: unknown;
 }): Promise<T> => {
   const { token, dni, method = 'GET', body } = options;
-  const idToken = await auth?.currentUser?.getIdToken();
+  const idToken = path === '/access/metadata' ? undefined : await auth?.currentUser?.getIdToken();
   const response = await fetch(`${api}/api/certification${path}`, {
     method,
     cache: 'no-store',

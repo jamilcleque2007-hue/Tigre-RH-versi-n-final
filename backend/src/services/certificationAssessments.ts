@@ -489,10 +489,8 @@ export const getAssessmentPreview = async (
   const content = version?.content ?? (await getBank(client, campaign)).draft;
   return {
     version: version?.version ?? null,
-    ...(campaign !== 'Entel Empresas RUC 10' && {
-      settings: publicSettings(content.settings),
-      blockers: version ? [] : publicationBlockers(content),
-    }),
+    settings: publicSettings(content.settings),
+    blockers: version ? [] : publicationBlockers(content),
     questions: content.questions.map(({ key: _key, reinforcement: _reinforcement, reviewGuide: _reviewGuide, ...question }) => question),
   };
 };

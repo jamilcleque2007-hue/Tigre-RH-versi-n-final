@@ -55,7 +55,7 @@ router.post('/export', requireAuth, handle((client, req) => {
 router.get('/links/:generationId/:kind/preview', requireAuth, handle(async (client, req) => {
   const process = kind.parse(req.params.kind);
   const { generation } = await requirePanelGeneration(client, req.user!, id.parse(req.params.generationId));
-  const draft = req.query.draft === '1' && process === 'exam' && generation.campaign !== 'Entel Empresas RUC 10';
+  const draft = req.query.draft === '1' && process === 'exam';
   if (draft && req.user!.rol !== 'Administrador') throw new CertificationError(403, 'Vista previa de borrador reservada al administrador.');
   const preview = process === 'certification'
     ? { criteria: certificationRubric }

@@ -210,7 +210,7 @@ export default function CertificationEvaluations({ campaigns, writable, canManag
         {canConfigure && <Action disabled={busy || dirty || bank.blockers.length > 0} onClick={() => void save(true)}>Publicar contenido</Action>}
       </div>
       {preview && <Modal title={`Vista previa · ${activeCampaign}`} onClose={() => setPreview(false)}>
-        {canManage && activeCampaign !== 'Entel Empresas RUC 10'
+        {canManage
           ? <ExecutivePreview campaign={activeCampaign} content={{ kind: 'exam', version: null, questions: draft.questions, settings: draft.settings }} />
           : draft.questions.map((q, index) => <Fragment key={q.id}><QuestionPreview question={q} index={index} /></Fragment>)}
       </Modal>}

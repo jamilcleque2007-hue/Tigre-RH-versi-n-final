@@ -5,7 +5,7 @@ import { certificationApi } from './certificationApi';
 import type { CertificationKind, Generation, Participant, Supervisor, Workspace } from './certificationApi';
 import { certificationStatus, ratio, ResultBadge } from './CertificationDashboard';
 import { QuestionPreview, type Question } from './CertificationEvaluations';
-import { ExecutivePreview } from './CertificationAccess';
+import { ExecutivePreview, SupervisorPreview } from './CertificationAccess';
 import type { Declaration, PreviewContent } from './ExecutiveCertificationForms';
 import { answerLabels } from './conformityOptions';
 import { Action, Badge, card, Empty, Field, formatDay, formatTime, input, Modal, Notice } from './CertificationUI';
@@ -105,8 +105,7 @@ export function CertificationLinks({ workspace, people, generations, mutate, not
   const linkFor = (group: Generation, kind = process) => links.get(kind + ':' + group.id);
   const groupPeople = (group: Generation) => people.filter((p) => p.generationId === group.id);
   const pending = (group: Generation) => groupPeople(group).filter((p) => !hasResult(p, process));
-  const applicantPreview = workspace.permissions.manageLinks && dialog?.kind === 'preview' &&
-    (process === 'conformity' || (process === 'exam' && dialog.group.campaign !== 'Entel Empresas RUC 10'));
+  const adminPreview = workspace.permissions.manageLinks && dialog?.kind === 'preview';
   const closeAndShowHistory = (person: Participant) => { setDialog(undefined); onHistory(person); };
   return <section className={`${card} space-y-4`}>
     <nav className="flex flex-wrap gap-2" aria-label="Tipos de enlace">
@@ -131,7 +130,7 @@ export function CertificationLinks({ workspace, people, generations, mutate, not
               <td className="p-3">{group.trainerName || 'Sin asignar'}{group.activeReplacement && <div>Sustituto: {group.activeReplacement.trainerName}</div>}</td>
               {(['exam', 'certification', 'conformity'] as const).map(kind => {
                 const link = linkFor(group, kind);
-                const url = link?.token && linkUrl(link.token);
+                const url = link?.enabled && link.token && linkUrl(link.token);
                 const label = processes[kind] + ' · ' + group.code;
                 return <td key={kind} className="min-w-48 p-3">
                   {url && <div className="mb-2 flex items-center gap-1">
@@ -142,6 +141,11 @@ export function CertificationLinks({ workspace, people, generations, mutate, not
                     <a href={url} target="_blank" rel="noopener noreferrer" title={'Abrir ' + label}
                       className="rounded-lg bg-indigo-50 p-2 text-indigo-600 hover:bg-indigo-100"><ExternalLink size={14} /></a>
                   </div>}
+                  {workspace.permissions.manageLinks && <button type="button" aria-label={'Vista previa ' + label}
+                    className="mb-2 flex items-center gap-1 font-semibold text-violet-700 hover:underline"
+                    onClick={() => { setProcess(kind); setDialog({ group, kind: 'preview' }); }}>
+                    <Eye size={14} /> Vista previa
+                  </button>}
                   {workspace.permissions.manageLinks && link
                     ? <button type="button" disabled={busy} aria-label={(link.enabled ? 'Deshabilitar ' : 'Habilitar ') + label}
                       className={`rounded-full border px-3 py-1 text-[10px] font-bold uppercase disabled:opacity-50 ${link.enabled ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}
@@ -186,9 +190,10 @@ export function CertificationLinks({ workspace, people, generations, mutate, not
         </div>
       </article>;
     })}
-    {dialog && <Modal wide={applicantPreview} title={`${dialog.kind === 'preview' ? 'Vista previa' : dialog.kind === 'pending' ? 'Pendientes' : 'Participantes'} · ${processes[process]}`} onClose={() => setDialog(undefined)}>
-      {!applicantPreview && <GenerationSummary generation={dialog.group} />}
-      {applicantPreview && process !== 'certification' ? <ApplicantLinkPreview group={dialog.group} process={process} />
+    {dialog && <Modal wide={adminPreview} title={`${dialog.kind === 'preview' ? 'Vista previa' : dialog.kind === 'pending' ? 'Pendientes' : 'Participantes'} · ${processes[process]}`} onClose={() => setDialog(undefined)}>
+      {!adminPreview && <GenerationSummary generation={dialog.group} />}
+      {adminPreview ? (process === 'certification' ? <SupervisorPreview generation={dialog.group} />
+        : <ApplicantLinkPreview group={dialog.group} process={process} />)
         : dialog.kind === 'preview' ? <div className="space-y-3 rounded-xl border border-slate-200 p-4">
         <h3 className="font-bold">Tigre RH · {processes[process]}</h3>
         <p className="text-sm text-slate-600">{process === 'certification' ? 'El supervisor verifica su cuenta y accede a sus ejecutivos asignados.' : 'El ejecutivo verifica su cuenta e ingresa su DNI para acceder a su inscripción.'}</p>
