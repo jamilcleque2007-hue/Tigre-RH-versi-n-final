@@ -37,6 +37,7 @@ export type CertificationParticipant = {
   coordinatorIds: string[];
   sourcePersonId: string;
   current: boolean;
+  rolePlayBlock: string | null;
   review?: boolean;
   isPeruvianDni?: boolean;
 };

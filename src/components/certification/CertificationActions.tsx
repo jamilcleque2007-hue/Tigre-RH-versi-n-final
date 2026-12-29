@@ -234,7 +234,7 @@ export function AssignModal({ group, people, supervisors, onClose, mutate, busy,
   const [selected, setSelected] = useState<string[]>([]);
   const [supervisorId, setSupervisorId] = useState('');
   const options = supervisors.filter((supervisor) => supervisor.campaigns.includes(group.campaign));
-  const eligible = people.filter((person) => person.current && !person.review && !person.certification);
+  const eligible = new Set(people.filter(person => person.rolePlayBlock === null && !person.certification).map(person => person.id));
   const toggle = (id: string) => setSelected((old) => old.includes(id) ? old.filter((item) => item !== id) : [...old, id]);
   return <Modal title="Asignar ejecutivos a supervisor" onClose={onClose} error={error}>
     <GenerationSummary generation={group} />
@@ -243,13 +243,20 @@ export function AssignModal({ group, people, supervisors, onClose, mutate, busy,
       {options.map((supervisor) => <option key={supervisor.id} value={supervisor.id}>{supervisor.name}{supervisor.verified ? '' : ' · Identidad pendiente'}</option>)}
     </select></Field>
     {!options.length && <Empty>Sin supervisores configurados para esta campaña.</Empty>}
-    <label className="flex items-center gap-2 text-sm"><input className="accent-violet-700" type="checkbox" checked={!!eligible.length && selected.length === eligible.length}
-      onChange={(event) => setSelected(event.target.checked ? eligible.map((p) => p.id) : [])} /> Seleccionar pendientes</label>
+    {options.some(s => s.id === supervisorId && !s.verified) && <p className="text-xs text-slate-600">
+      Puedes guardar la asignación. Un administrador debe vincular la cuenta del supervisor antes de que pueda evaluar.
+    </p>}
+    <label className="flex items-center gap-2 text-sm"><input className="accent-violet-700" type="checkbox" disabled={!eligible.size || busy} checked={!!eligible.size && selected.length === eligible.size}
+      onChange={(event) => setSelected(event.target.checked ? [...eligible] : [])} /> Seleccionar pendientes</label>
     <div className="max-h-64 overflow-auto rounded-xl border border-slate-200">
       {people.map((person) => <label key={person.id} className="flex flex-wrap items-center gap-2 border-b border-slate-100 p-2.5 text-sm last:border-b-0">
-        <input className="accent-violet-700" type="checkbox" disabled={Boolean(person.certification) || !person.current || person.review} checked={selected.includes(person.id)} onChange={() => toggle(person.id)} />
-        <span className="min-w-0 flex-1">{person.name}</span>
-        <span className="text-xs text-slate-600">{supervisors.find((s) => s.id === person.supervisorId)?.name || 'Sin asignar'}</span>
+        <input className="accent-violet-700" type="checkbox" disabled={busy || !eligible.has(person.id)} checked={selected.includes(person.id)} onChange={() => toggle(person.id)} />
+        <span className="min-w-0 flex-1">{person.name}
+          {(person.certification || person.rolePlayBlock) && <span className="block text-xs text-amber-800">
+            {person.certification ? 'Evaluación ya registrada.' : person.rolePlayBlock}
+          </span>}
+        </span>
+        {person.supervisorId && <span className="text-xs text-slate-600">{supervisors.find((s) => s.id === person.supervisorId)?.name}</span>}
         <ResultBadge person={person} />
       </label>)}
     </div>

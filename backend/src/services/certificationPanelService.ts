@@ -90,7 +90,7 @@ export const certificationWorkspace = async (client: CertificationClient, user: 
     if (!privateActivity(scope, user, row)) continue;
     const key = pairKey(row.generationId, row.participantId);
     if (!generations.has(row.generationId)) generations.set(row.generationId, { ...row.generation, activeReplacement: undefined });
-    if (!participants.has(key)) participants.set(key, { ...row.participant, current: false });
+    if (!participants.has(key)) participants.set(key, { ...row.participant, current: false, rolePlayBlock: 'Inscripción histórica sin matrícula activa.' });
     summaries.set(key, { ...summaries.get(key), [row.kind]: row.summary });
   }
   const assigned = new Map(assignments.map((value) => [pairKey(value.generationId, value.participantId), value.supervisorId]));

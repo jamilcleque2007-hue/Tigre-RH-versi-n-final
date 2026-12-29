@@ -64,7 +64,7 @@ export const publicCertificationAssignment = async (
        WHERE a.generation_id=$1 AND a.supervisor_id=$2`, [generation.id, supervisor.id],
   );
   const assignments = new Map(rows.rows.map((row) => [row.participant_id, row.payload]));
-  return { generation, supervisor, participants: participants.filter(({ id, current }) => current && assignments.has(id))
+  return { generation, supervisor, participants: participants.filter(({ id, rolePlayBlock }) => rolePlayBlock === null && assignments.has(id))
     .map((participant) => ({ ...participant, certification: assignments.get(participant.id) || undefined })) };
 };
 
@@ -76,9 +76,12 @@ export const assignCertificationParticipants = async (
   const { generation, participantIds, supervisorId, participants } = input;
   const supervisor = (await listCertificationSupervisors(client)).find((row) => row.id === supervisorId && row.campaigns.includes(generation.campaign));
   if (!supervisor) throw new CertificationError(422, 'Selecciona un supervisor de la campaña.');
-  const eligible = new Set(participants.filter((participant) => participant.generationId === generation.id && participant.current).map(({ id }) => id));
-  if (participantIds.some((id) => !eligible.has(id))) {
-    throw new CertificationError(409, 'La selección incluye inscripciones que ya no están vigentes en esta generación.');
+  const roster = new Map(participants.filter(row => row.generationId === generation.id).map(row => [row.id, row]));
+  for (const id of participantIds) {
+    const participant = roster.get(id);
+    if (!participant || participant.rolePlayBlock !== null) {
+      throw new CertificationError(409, participant?.rolePlayBlock || 'La inscripción ya no está vigente en esta generación.');
+    }
   }
   await client.query(
     "SELECT generation_id FROM tigre_rh.certification_links WHERE generation_id=$1 AND kind='certification' FOR UPDATE",
@@ -148,7 +151,7 @@ export const submitPublicCertification = async (
 ) => {
   const { generation, participants, supervisor } = await getSupervisorAccess(client, user, token);
   if (data.supervisorId !== supervisor.id) throw new CertificationError(403, 'Tu cuenta no está autorizada para esta evaluación.');
-  const participant = participants.find(({ id, current }) => id === data.participantId && current);
+  const participant = participants.find(({ id, rolePlayBlock }) => id === data.participantId && rolePlayBlock === null);
   const assignment = await client.query<{ supervisor_id: string }>(
     `SELECT supervisor_id FROM tigre_rh.certification_assignments
      WHERE generation_id=$1 AND participant_id=$2 FOR UPDATE`, [generation.id, data.participantId],

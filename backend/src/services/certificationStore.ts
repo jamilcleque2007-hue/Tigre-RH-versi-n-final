@@ -94,6 +94,20 @@ const isDniRecord = (data: Record<string, unknown>) => {
   return !kind || ['dni', 'documento nacional de identidad'].includes(kind);
 };
 
+// El supervisor evalúa inscripciones de una campaña. Formación también guarda CE
+// en el campo dni, a veces sin tipo de documento. Nunca truncar el CE a ocho cifras.
+const rolePlayKey = (data: Record<string, unknown>, campaign?: CertificationCampaign) => {
+  if (!campaign) return null;
+  const number = text(data.dni);
+  const dni = isDniRecord(data) && normalizeCertificationDni(number);
+  if (dni) return `${campaign}:dni:${dni}`;
+  const kind = certificationKey(data.tipo_documento || data.document_type).replace(/\./g, '');
+  if ((!kind || ['ce', 'carne de extranjeria', 'carnet de extranjeria'].includes(kind)) && /^\d{8,15}$/.test(number)) {
+    return `${campaign}:ce:${number}`;
+  }
+  return null;
+};
+
 export const listCertificationRoster = async (client: CertificationClient, document?: string) => {
   const sourceDni = "regexp_replace(payload->>'dni', '^[[:space:]  ]+|[[:space:]  ]+$', '', 'g')";
   const result = await client.query<SourceDoc>(
@@ -110,8 +124,11 @@ export const listCertificationRoster = async (client: CertificationClient, docum
     const generation = rosterGeneration(id, data);
     if (generation) generations.push(generation);
   }
-  const generationIds = new Set(generations.map(({ id }) => id));
-  const candidates = [];
+  const campaignByGeneration = new Map(generations.map(({ id, campaign }) => [id, campaign]));
+  type RosterEntry = Omit<CertificationParticipant, 'current' | 'review' | 'rolePlayBlock'> & {
+    startDate: string; cancelled: boolean; rolePlayKey: string | null;
+  };
+  const candidates: RosterEntry[] = [];
   for (const { collection_name, document_id, payload } of result.rows) {
     if (collection_name !== 'participants') continue;
     const generationId = text(payload.training_session_id);
@@ -126,26 +143,38 @@ export const listCertificationRoster = async (client: CertificationClient, docum
       coordinatorIds: getSourceCoordinatorIds(payload),
       sourcePersonId: text(payload.selection_applicant_id || payload.persona_id || payload.ejecutivo_id),
       isPeruvianDni: isDniRecord(payload),
+      rolePlayKey: rolePlayKey(payload, campaignByGeneration.get(generationId)),
       startDate: sessionDay(source.fecha_inicio),
       cancelled: isCancelledRecord(payload) || isCancelledRecord(source),
     });
   }
-  const byDni = new Map<string, typeof candidates>();
-  for (const candidate of candidates) {
-    const dni = candidate.isPeruvianDni && normalizeCertificationDni(candidate.dni);
-    if (!dni) continue;
-    const matching = byDni.get(dni) || [];
-    matching.push(candidate);
-    byDni.set(dni, matching);
-  }
   const today = limaCertificationDate();
-  const currentByDni = new Map([...byDni].map(([dni, matching]) => [dni, latestCertificationEnrollment(matching, today)]));
+  const enrollmentsBy = (keyOf: (candidate: RosterEntry) => string | null) => {
+    const groups = new Map<string, RosterEntry[]>();
+    for (const candidate of candidates) {
+      const key = keyOf(candidate);
+      if (!key) continue;
+      const matching = groups.get(key) || [];
+      matching.push(candidate);
+      groups.set(key, matching);
+    }
+    return new Map([...groups].map(([key, matching]) => [key, latestCertificationEnrollment(matching, today)]));
+  };
+  const currentByDni = enrollmentsBy(row => row.isPeruvianDni ? normalizeCertificationDni(row.dni) : null);
+  const rolePlayByCampaign = enrollmentsBy(row => row.rolePlayKey);
   const participants: CertificationParticipant[] = candidates
-    .filter((candidate) => generationIds.has(candidate.generationId) && !candidate.cancelled)
-    .map(({ startDate: _startDate, cancelled: _cancelled, ...candidate }) => {
+    .filter((candidate) => campaignByGeneration.has(candidate.generationId) && !candidate.cancelled)
+    .map(({ startDate, cancelled: _cancelled, rolePlayKey: key, ...candidate }) => {
       const dni = candidate.isPeruvianDni && normalizeCertificationDni(candidate.dni);
       const decision = dni ? currentByDni.get(dni) : undefined;
-      return { ...candidate, current: decision?.current?.id === candidate.id
+      const rolePlay = key ? rolePlayByCampaign.get(key) : undefined;
+      const rolePlayBlock = !key ? 'Revisa el DNI o CE en la ficha del ejecutivo.'
+        : !startDate ? 'Fecha de inicio inválida.'
+        : startDate > today ? 'La capacitación aún no ha comenzado.'
+        : rolePlay?.review ? 'Identidad en revisión por inscripciones duplicadas o datos en conflicto.'
+        : rolePlay?.current?.id !== candidate.id ? 'Hay una inscripción más reciente en esta campaña.'
+        : null;
+      return { ...candidate, rolePlayBlock, current: decision?.current?.id === candidate.id
         && decision.current.generationId === candidate.generationId, review: !dni || decision?.review || false };
     });
   return { generations, participants };

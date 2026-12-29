@@ -225,8 +225,9 @@ function PeopleTable({ title, people, workspace, generations, onHistory, onCorre
             <td className="max-w-60 p-2">
               <p className="font-semibold">{person.name}</p>
               <p className="text-xs text-slate-600">{person.dni} · {generation?.code} · {generation?.campaign}</p>
-              {person.review && <Badge color="amber">Identidad en revisión</Badge>}
-              {!person.current && !person.review && <span className="text-xs text-slate-600">Inscripción fuera de vigencia</span>}
+              {conformity && person.review && <Badge color="amber">Identidad en revisión</Badge>}
+              {conformity && !person.current && !person.review && <span className="text-xs text-slate-600">Inscripción fuera de vigencia</span>}
+              {!conformity && person.rolePlayBlock && <p className="text-xs text-amber-800">{person.rolePlayBlock}</p>}
             </td>
             {conformity ? <>
               <td className="p-2">{person.exam?.score == null ? person.exam?.status || 'Pendiente' : `${person.exam.score} de ${person.exam.maximum ?? 20}`}</td>

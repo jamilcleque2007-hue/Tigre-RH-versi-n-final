@@ -64,6 +64,7 @@ export interface CertificationSummary {
 }
 export interface Participant {
   id: string; generationId: string; dni: string; name: string; city: string; phone: string; profile: string;
+  rolePlayBlock: string | null;
   coordinator: string; current: boolean; isPeruvianDni?: boolean; review?: boolean; identityVerified?: boolean; supervisorId?: string;
   exam?: ExamSummary | null; conformity?: ConformitySummary | null; certification?: CertificationSummary | null;
 }

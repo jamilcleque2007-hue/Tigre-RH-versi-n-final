@@ -323,6 +323,38 @@ if (!database) {
       const panel = await call('/workspace', { uid: admin });
       assert.equal(panel.participants.find(p => p.id === participantId && p.generationId === generationId)?.conformity?.status, 'Observado');
     }
+    // OJT se asigna por campaña y documento, sin ampliar el acceso de los formularios por DNI.
+    const foreign = fixtureId('ce');
+    const untyped = fixtureId('ce-untyped');
+    const ce = '00' + sample[1].dni;
+    await save('participants', foreign, {
+      training_session_id: initial, dni: ce, tipo_documento: 'CE', nombres: 'Ejecutivo con CE',
+    });
+    await person(initial, untyped, '01' + sample[2].dni, 'Documento largo');
+    const mixed = sample[3];
+    await person(fixtureId('forms-0'), fixtureId('another-campaign'), mixed.dni, 'Persona 3');
+    const duplicate = sample[4];
+    await person(initial, fixtureId('duplicate'), duplicate.dni, 'Persona 4');
+    const invalid = fixtureId('no-document');
+    await person(initial, invalid, '', 'Sin documento');
+    const old = sample[5];
+    await person(secondary, fixtureId('latest'), old.dni, 'Persona 5');
+    const assignment = { generationId: initial, supervisorId: ids[0], participantIds: [foreign, untyped, mixed.id] };
+    await call('/assignments', { uid: coordinator, body: assignment, expected: 403 });
+    for (const id of [duplicate.id, invalid, old.id]) {
+      await call('/assignments', { uid: trainer, body: { ...assignment, participantIds: [id] }, expected: 409 });
+    }
+    await call('/assignments', { uid: trainer, body: assignment });
+    const queue = await call(`/access/supervisor?supervisorId=${ids[0]}`, { uid: supervisorA, token });
+    for (const id of [...assignment.participantIds, sample[1].id]) assert.ok(queue.participants.some(row => row.id === id));
+    for (const id of [old.id, duplicate.id]) assert.ok(!queue.participants.some(row => row.id === id));
+    await call('/identity', { uid: admin, expected: 422, body: {
+      generationId: initial, participantId: foreign, uid: executive, reason: 'No es un DNI',
+    } });
+    await call('/access/supervisor/result', { uid: supervisorA, token, body: { ...roleplay, participantId: old.id }, expected: 403 });
+    await call('/access/supervisor/result', { uid: supervisorA, token, body: { ...roleplay, participantId: foreign } });
+    await call('/assignments', { uid: admin, body: { ...assignment, participantIds: [foreign] }, expected: 409 });
+
     const now = Date.now();
     await call('/replacements', { uid: admin, body: {
       generationId: last, trainerId: substitute, startsAt: new Date(now - 1000).toISOString(),
