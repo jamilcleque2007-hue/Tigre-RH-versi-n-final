@@ -50,3 +50,24 @@ test('conformity coverage is independent of declaration and preserves pending st
   assert.equal(conformityCoverage([...Array(8).fill('Completo'), 'Parcial', 'No recibido']), 80);
   assert.equal(conformityCoverage([]), null);
 });
+
+test('images belong to prompts and allow graded choices or written answers', () => {
+  const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aVxkAAAAASUVORK5CYII=';
+  const question = { ...defaultQuestion, prompt: 'Analiza el caso', id: 'case', type: 'single', points: 10,
+    image, link: 'https://example.org/caso', key: [1] };
+  const draft = assessmentDraft.parse({ settings, questions: [question,
+    { ...question, id: 'written', prompt: '', type: 'text', key: null, reviewGuide: 'Explica el caso' }] });
+  assert.deepEqual(publicationBlockers(draft), []);
+  assert.equal(draft.questions[0].image, image);
+  assert.equal(draft.questions[0].link, question.link);
+  assert.equal(assessmentDraft.safeParse({ settings, questions: [{ ...question, link: 'javascript:alert(1)' }] }).success, false);
+  assert.equal(assessmentDraft.safeParse({ settings, questions: [{ ...question, image: 'data:image/svg+xml;base64,AAAA' }] }).success, false);
+  assert.equal(assessmentDraft.safeParse({ settings, questions: [{ ...question, type: 'image' }] }).success, false);
+  const missing = { ...draft.questions[1], image: '' };
+  assert.ok(publicationBlockers({ ...draft, questions: [draft.questions[0], missing] }).length);
+  assert.ok(answerErrors(draft.questions, { case: [1] }, true).length);
+  const answers = { case: [1], written: 'Mi respuesta' };
+  assert.deepEqual(answerErrors(draft.questions, answers, true), []);
+  assert.deepEqual(scoreExam(draft.questions, answers), { case: 10, written: null });
+  assert.equal(scoreExam(draft.questions, { ...answers, case: [0] }).case, 0);
+});

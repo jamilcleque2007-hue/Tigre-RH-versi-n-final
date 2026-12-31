@@ -1,12 +1,15 @@
 import { Fragment, useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Copy, Pencil, Plus, Trash2 } from 'lucide-react';
 import { examLabel, type ExamDetails, type ExamOption } from '../../../backend/src/services/examTypes';
+import { ImageField, QuestionMaterial } from './QuestionMaterial';
+import { ExamIntro } from './ExecutiveCertificationForms';
 import { ExecutivePreview } from './CertificationAccess';
 import { certificationApi } from './certificationApi';
 import { Action, Badge, card, Empty, Field, formatTime, input, Modal, Notice } from './CertificationUI';
 
 export type QuestionType = 'single' | 'multiple' | 'dropdown' | 'grid' | 'text';
 export interface Question {
+  image?: string; link?: string;
   id: string; prompt: string; type: QuestionType; required: boolean; options: string[]; rows: string[];
   key: number[] | null; points: number; reinforcement: string; reviewGuide: string;
 }
@@ -55,8 +58,9 @@ function KeyFields({ question, onChange }: { question: Question; onChange: (key:
 
 export function QuestionPreview({ question, index }: { question: Omit<Question, 'key' | 'reinforcement' | 'reviewGuide'>; index: number }) {
   return <fieldset className="space-y-2 rounded-xl border border-slate-200 p-3">
-    <legend className="px-1 text-sm font-semibold">{index + 1}. {question.prompt || 'Pregunta sin enunciado'}</legend>
+    <legend className="px-1 text-sm font-semibold">{index + 1}. {question.prompt || (question.image ? 'Pregunta con imagen' : 'Pregunta sin enunciado')}</legend>
     <p className="text-xs text-slate-500">{question.points} puntos{question.required ? ' · Obligatoria' : ''}</p>
+    <QuestionMaterial image={question.image} link={question.link} />
     {question.type === 'text' ? <textarea aria-label="Respuesta de texto" className={input} rows={2} /> :
       question.type === 'dropdown' ? <select aria-label="Selecciona una alternativa" className={input}><option>Seleccionar</option>{question.options.map((o, i) => <option key={i}>{o}</option>)}</select> :
       (question.type === 'grid' ? question.rows : ['']).map((row, rowIndex) => <div key={rowIndex} className="space-y-1">
@@ -66,25 +70,6 @@ export function QuestionPreview({ question, index }: { question: Omit<Question, 
         </label>)}
       </div>)}
   </fieldset>;
-}
-
-async function resizeImage(file: File) {
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 10 * 1024 * 1024) {
-    throw new Error('Usa un archivo JPG, PNG o WebP de hasta 10 MB.');
-  }
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-  const context = canvas.getContext('2d')!;
-  context.fillStyle = 'white';
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  const image = canvas.toDataURL('image/jpeg', 0.85);
-  if (image.length > 1400000) throw new Error('La imagen es demasiado grande. Reduce su resolución.');
-  return image;
 }
 
 export default function CertificationEvaluations({ campaigns, writable, canManage, onChange }: { campaigns: string[]; writable: boolean; canManage: boolean; onChange: () => void }) {
@@ -153,19 +138,16 @@ export default function CertificationEvaluations({ campaigns, writable, canManag
       setError(failure instanceof Error ? failure.message : 'No se pudo crear el examen.');
     } finally { setBusy(false); }
   };
-  const attach = async (file: File) => {
-    setBusy(true);
-    setError('');
-    try {
-      const image = await resizeImage(file);
-      setDraft(current => current && ({ ...current, image }));
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'No se pudo leer la imagen.');
-    } finally { setBusy(false); }
-  };
   const save = async (publish: boolean) => {
     if (!bank || !draft) return;
-    if (draft.link && !/^https?:\/\/\S+$/i.test(draft.link)) return setError('Ingresa un enlace http o https válido.');
+    const invalid = draft.questions.findIndex(item => item.link && !/^https?:\/\/\S+$/i.test(item.link));
+    if (invalid >= 0) {
+      setSelected(invalid);
+      return setError('Revisa el enlace de la pregunta ' + (invalid + 1) + '. Usa http o https.');
+    }
+    if (draft.questions.reduce((sum, item) => sum + (item.image?.length ?? 0), draft.image?.length ?? 0) > 10000000) {
+      return setError('Reduce el tamaño de las imágenes del examen antes de guardar.');
+    }
     if (draft.title !== undefined && !draft.title.trim()) return setError('Escribe el título del examen.');
     setBusy(true);
     setError('');
@@ -215,25 +197,13 @@ export default function CertificationEvaluations({ campaigns, writable, canManag
         <Action primary disabled={busy || dirty || !newTitle.trim()} onClick={() => void addExam()}>Crear examen</Action>
         <Action disabled={busy} onClick={() => setCreating(false)}>Cancelar</Action>
       </div>}
-      <fieldset disabled={!canEdit || busy} className="grid gap-3 rounded-xl border border-slate-200 p-3 sm:grid-cols-2">
+      <fieldset disabled={!canEdit || busy} className="space-y-3 rounded-xl border border-slate-200 p-3">
         <legend className="px-1 text-sm font-bold">Presentación del examen</legend>
+        <p className="text-xs text-slate-600">El ejecutivo verá el título y la descripción antes de iniciar el examen.</p>
         <Field label="Título"><input className={input} maxLength={160} value={draft.title ?? examLabel(examId)}
           onChange={e => setDraft({ ...draft, title: e.target.value })} /></Field>
-        <Field label="Enlace adjunto"><input className={input} type="url" maxLength={2048} placeholder="https://" value={draft.link ?? ''}
-          onChange={e => setDraft({ ...draft, link: e.target.value.trim() })} /></Field>
-        <Field label="Descripción" className="sm:col-span-2"><textarea className={input} maxLength={3000} rows={2} value={draft.description ?? ''}
+        <Field label="Descripción"><textarea className={input} maxLength={3000} rows={2} value={draft.description ?? ''}
           onChange={e => setDraft({ ...draft, description: e.target.value })} /></Field>
-        {canEdit && <Field label="Imagen del examen (JPG, PNG o WebP, hasta 10 MB)">
-          <input className={input} type="file" accept="image/jpeg,image/png,image/webp" onChange={e => {
-            const file = e.target.files?.[0];
-            e.target.value = '';
-            if (file) void attach(file);
-          }} />
-        </Field>}
-        {draft.image && <div className="flex items-center gap-2">
-          <img className="max-h-24 max-w-40 rounded-lg object-contain" src={draft.image} alt="Imagen del examen" />
-          {canEdit && <Action onClick={() => setDraft({ ...draft, image: '' })}>Quitar imagen</Action>}
-        </div>}
       </fieldset>
       <div className="flex flex-wrap items-center gap-2">
         <Badge color="amber">Borrador</Badge>
@@ -247,14 +217,14 @@ export default function CertificationEvaluations({ campaigns, writable, canManag
       <div className="grid items-start gap-4 xl:grid-cols-[16rem_1fr]">
         <nav aria-label="Preguntas del borrador" className="max-h-[38rem] space-y-1 overflow-y-auto rounded-xl border border-slate-200 p-2">
           {draft.questions.length === 0 && <Empty>Sin preguntas cargadas.</Empty>}
-          {draft.questions.map((item, i) => <button type="button" key={item.id} aria-current={selected === i ? 'true' : undefined}
+          {draft.questions.map((item, i) => <button type="button" key={item.id} disabled={busy} aria-current={selected === i ? 'true' : undefined}
             className={`block w-full rounded-lg px-3 py-2 text-left text-xs ${selected === i ? 'bg-violet-100 font-semibold text-violet-900' : 'hover:bg-slate-50'}`}
             title={canEdit ? `Editar pregunta ${i + 1} y su respuesta` : undefined}
             onClick={() => setSelected(i)}>
             {canEdit && <Pencil className="mr-1 inline-block h-3.5 w-3.5 text-violet-700" />}
-            {i + 1}. {item.prompt || 'Sin enunciado'}
+            {i + 1}. {item.prompt || (item.image ? 'Pregunta con imagen' : 'Sin enunciado')}
           </button>)}
-          {canEdit && <Action className="w-full" onClick={() => editQuestions([...draft.questions, newQuestion()], draft.questions.length)}>
+          {canEdit && <Action className="w-full" disabled={busy} onClick={() => editQuestions([...draft.questions, newQuestion()], draft.questions.length)}>
             <Plus className="h-4 w-4" /> Agregar pregunta
           </Action>}
         </nav>
@@ -268,7 +238,23 @@ export default function CertificationEvaluations({ campaigns, writable, canManag
               <Action aria-label="Retirar pregunta" onClick={() => editQuestions(draft.questions.filter((_, i) => i !== selected), Math.max(0, selected - 1))}><Trash2 className="h-4 w-4" /></Action>
             </div>}
           </div>
-          <Field label="Enunciado"><textarea className={input} rows={3} value={question.prompt} onChange={(event) => patchQuestion({ prompt: event.target.value })} /></Field>
+          <div key={question.id} className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <Field label="Enunciado"><textarea className={input} rows={3} placeholder="Escribe la pregunta o agrega una imagen" value={question.prompt} onChange={(event) => patchQuestion({ prompt: event.target.value })} /></Field>
+            {canEdit ? <ImageField label="Agregar imagen" value={question.image} onBusy={setBusy}
+              onChange={image => patchQuestion({ image })} /> : <QuestionMaterial image={question.image} />}
+            <Field label="Enlace del caso"><input type="url" maxLength={2048} className={input} placeholder="https://"
+              value={question.link ?? ''} onChange={event => patchQuestion({ link: event.target.value.trim() })} /></Field>
+            {question.link && <QuestionMaterial link={question.link} />}
+          </div>
+          {(draft.image || draft.link) && <div className="space-y-2 rounded-lg bg-slate-50 p-3 text-xs">
+            <p>Material guardado en la versión anterior del examen</p>
+            <QuestionMaterial image={draft.image} link={draft.link} />
+            {canEdit && question && <Action disabled={!!((draft.image && question.image) || (draft.link && question.link))}
+              onClick={() => setDraft({ ...draft, image: undefined, link: undefined, questions: draft.questions.map(item =>
+                item.id === question.id ? { ...item, image: draft.image || item.image, link: draft.link || item.link } : item) })}>
+              Mover a la pregunta {selected + 1}
+            </Action>}
+          </div>}
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Tipo de respuesta"><select className={input} value={question.type} onChange={(event) => patchQuestion({ type: event.target.value as QuestionType, key: null })}>
               {Object.entries(kinds).map(([type, label]) => <option value={type} key={type}>{label}</option>)}
@@ -307,7 +293,10 @@ export default function CertificationEvaluations({ campaigns, writable, canManag
       {preview && <Modal title={`Vista previa · ${activeCampaign}`} onClose={() => setPreview(false)}>
         {canManage
           ? <ExecutivePreview campaign={activeCampaign} content={{ kind: 'exam', details: { ...draft, title: draft.title || examLabel(examId) }, version: null, questions: draft.questions, settings: draft.settings }} />
-          : draft.questions.map((q, index) => <Fragment key={q.id}><QuestionPreview question={q} index={index} /></Fragment>)}
+          : <>
+            <ExamIntro details={{ ...draft, title: draft.title || examLabel(examId) }} />
+            {draft.questions.map((q, index) => <Fragment key={q.id}><QuestionPreview question={q} index={index} /></Fragment>)}
+          </>}
       </Modal>}
     </>}
   </section>;

@@ -2594,7 +2594,7 @@ export default function App() {
             </header>
 
             {/* View Port Content */}
-            <div className="p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
+            <div className={`w-full mx-auto space-y-6 p-4 sm:p-6 ${currentView === 'asistencia' && activeSession ? 'max-w-none' : 'max-w-7xl'}`}>
               {platformLoading && (
                 <div role="status" className="bg-white border border-slate-200 rounded-xl px-4 py-3 text-sm font-semibold text-slate-600 shadow-xs">
                   Cargando información de la plataforma...

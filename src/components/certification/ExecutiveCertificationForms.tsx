@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { AssessmentQuestion, ExamAnswers } from '../../../backend/src/services/certificationAssessmentPolicy';
 import { examLabel, type ExamDetails, type ExamOption } from '../../../backend/src/services/examTypes';
+import { QuestionMaterial } from './QuestionMaterial';
 import { input, Field } from './CertificationUI';
 import { answerLabels, decisions } from './conformityOptions';
 import { certificationAccessRequest, type AccessParticipant } from './accessRequest';
@@ -93,7 +94,7 @@ function QuestionInput({ question, value, onChange }: {
   );
 }
 
-function ExamIntro({ details }: { details: ExamDetails }) {
+export function ExamIntro({ details }: { details: ExamDetails }) {
   return <div className="space-y-2 break-words">
     <h3 className="text-base font-bold text-violet-800">{details.title}</h3>
     {details.description && <p className="whitespace-pre-wrap text-sm text-slate-700">{details.description}</p>}
@@ -271,8 +272,9 @@ function ExamSheet({ questions, answers, version, number = 1, remaining = null, 
       </div>
       {questions.map((question, index) => (
         <fieldset key={question.id} disabled={busy || remaining === 0} className="rounded-xl border border-slate-200 p-3">
-          <legend className="px-1 font-semibold text-slate-900">{index + 1}. {question.prompt.replace(/^\d+\.\s+(?=¿)/, '')}{question.required ? ' *' : ''}</legend>
+          <legend className="px-1 font-semibold text-slate-900">{index + 1}. {question.prompt.replace(/^\d+\.\s+(?=¿)/, '') || (question.image ? 'Pregunta con imagen' : 'Pregunta sin enunciado')}{question.required ? ' *' : ''}</legend>
           <p className="text-xs text-slate-500">{question.points} {question.points === 1 ? 'punto' : 'puntos'}</p>
+          <QuestionMaterial image={question.image} link={question.link} />
           <QuestionInput question={question} value={answers[question.id]} onChange={(value) => onChange(question.id, value)} />
         </fieldset>
       ))}

@@ -3,7 +3,16 @@ import { z } from 'zod';
 const assessmentQuestionId = z.string().regex(/^[a-zA-Z0-9_-]{1,90}$/)
   .refine((id) => !['__proto__', 'constructor', 'prototype'].includes(id));
 
+const imageData = z.string().max(1400000).regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/)
+  .refine(value => /^data:image\/(jpeg;base64,\/9j\/|png;base64,iVBORw0KGgo|webp;base64,UklGR)/.test(value));
+
+const caseFields = {
+  link: z.union([z.literal(''), z.string().trim().max(2048).url().regex(/^https?:\/\//i)]).optional(),
+  image: z.union([z.literal(''), imageData]).optional(),
+};
+
 export const assessmentQuestion = z.object({
+  ...caseFields,
   id: assessmentQuestionId,
   prompt: z.string().trim().max(3000),
   type: z.enum(['single', 'multiple', 'dropdown', 'grid', 'text']),
@@ -29,11 +38,11 @@ export const examIdSchema = z.string().regex(/^(theory1|theory2|practical|extra-
 export const assessmentDraft = z.object({
   title: z.string().trim().min(1).max(160).optional(),
   description: z.string().trim().max(3000).optional(),
-  link: z.union([z.literal(''), z.string().trim().max(2048).url().regex(/^https?:\/\//i)]).optional(),
-  image: z.union([z.literal(''), z.string().max(1400000).regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/)]).optional(),
+  ...caseFields,
   questions: z.array(assessmentQuestion).max(100),
   settings: assessmentSettings,
-});
+}).refine(draft => draft.questions.reduce((size, item) => size + (item.image?.length ?? 0), draft.image?.length ?? 0) <= 10000000,
+  'Reduce el tamaño total de las imágenes.');
 export type AssessmentQuestion = z.infer<typeof assessmentQuestion>;
 export type AssessmentDraft = z.infer<typeof assessmentDraft>;
 export const examAnswersSchema = z.record(assessmentQuestionId,
@@ -65,7 +74,7 @@ export const publicationBlockers = (draft: AssessmentDraft): string[] => {
   }
   questions.forEach((question, index) => {
     const label = `Pregunta ${index + 1}`;
-    if (!question.prompt || question.points <= 0) blockers.push(`${label}: completa el enunciado y el puntaje.`);
+    if ((!question.prompt && !question.image) || question.points <= 0) blockers.push(`${label}: completa el enunciado y el puntaje.`);
     if (question.type === 'text') {
       if (!question.reviewGuide) blockers.push(`${label}: configura el criterio de revisión manual.`);
       return;

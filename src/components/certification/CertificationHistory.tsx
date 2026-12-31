@@ -3,6 +3,7 @@ import { certificationRubric } from '../../../backend/src/services/certification
 import { certificationApi, type CertificationSummary, type Generation, type Participant, type Permissions } from './certificationApi';
 import { Action, Badge, Empty, Field, formatTime, input, Modal, Notice } from './CertificationUI';
 import type { Question } from './CertificationEvaluations';
+import { QuestionMaterial } from './QuestionMaterial';
 import { GenerationSummary } from './CertificationActions';
 
 export const criterionNames = certificationRubric.map(({ item }) => item);
@@ -55,7 +56,7 @@ function ManualReview({ attempt, onSubmit, busy }: {
   if (!manualQuestions.length || !attempt.submittedAt || attempt.total != null) return null;
   return <form className="space-y-2 rounded-lg bg-violet-50 p-3" onSubmit={(event) => { event.preventDefault(); void onSubmit(scores, comment.trim()); }}>
     <h4 className="text-sm font-semibold">Calificación manual</h4>
-    {manualQuestions.map((q) => <Fragment key={q.id}><Field label={`${q.prompt} · máximo ${q.points}`}>
+    {manualQuestions.map((q) => <Fragment key={q.id}><Field label={`${q.prompt || 'Pregunta con imagen'} · máximo ${q.points}`}>
       {q.reviewGuide && <span className="block text-xs text-slate-700">{q.reviewGuide}</span>}
       <input required className={input} min="0" max={q.points} step="0.01" type="number" value={scores[q.id] ?? ''} onChange={(event) => {
         const value = event.target.value;
@@ -136,7 +137,8 @@ export default function CertificationHistory({ person, permissions, onClose, onC
             </summary>
             {attempt.status && <p className="text-xs text-slate-600">{attempt.status}</p>}
             {attempt.submittedAt && (attempt.questions || []).map((question) => <div key={question.id} className="border-t border-slate-100 pt-2 text-xs">
-              <p className="font-semibold">{question.prompt}</p>
+              <p className="font-semibold">{question.prompt || 'Pregunta con imagen'}</p>
+              <QuestionMaterial image={question.image} link={question.link} />
               <p className="mt-1">{readableAnswer(question, attempt.answers?.[question.id])}</p>
               <p className="text-slate-600">{question.earned == null ? 'Pendiente de calificación' : `${question.earned} de ${question.points} puntos`}</p>
               {question.earned != null && question.earned < question.points && question.reinforcement && <p className="font-medium text-amber-900">Reforzar {question.reinforcement}</p>}

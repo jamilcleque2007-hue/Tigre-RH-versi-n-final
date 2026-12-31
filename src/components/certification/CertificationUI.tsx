@@ -29,11 +29,17 @@ export function Notice({ message, error = false }: { message: string; error?: bo
   if (!message) return null;
   return <p role={error ? 'alert' : 'status'} className={`rounded-xl border p-3 text-sm ${error ? 'border-rose-200 bg-rose-50 text-rose-900' : 'border-violet-100 bg-violet-50 text-violet-900'}`}>{message}</p>;
 }
-export function Multiselect({ label, options, values, onChange }: { label: string; options: PersonOption[]; values: string[]; onChange: (values: string[]) => void }) {
+export function Multiselect({ label, options, values, onChange, group }: { group?: string; label: string; options: PersonOption[]; values: string[]; onChange: (values: string[]) => void }) {
   return <div className="min-w-0 space-y-1">
     <p className="text-xs font-medium text-slate-600">{label}</p>
-    <details className="relative">
-      <summary className={`${input} cursor-pointer font-medium`}>{values.length === 0 ? 'Todos' : values.length === 1 ? options.find((x) => x.id === values[0])?.name ?? '1 seleccionado' : `${values.length} seleccionados`}</summary>
+    <details className="relative" name={group}
+      onKeyDown={group ? event => {
+        if (event.key === 'Escape') {
+          event.currentTarget.open = false;
+          event.currentTarget.querySelector('summary')?.focus();
+        }
+      } : undefined}>
+      <summary aria-label={group ? label : undefined} className={`${input} cursor-pointer font-medium`}>{values.length === 0 ? 'Todos' : values.length === 1 ? options.find((x) => x.id === values[0])?.name ?? '1 seleccionado' : `${values.length} seleccionados`}</summary>
       <div className="absolute z-20 mt-1 max-h-64 min-w-full max-w-[min(92vw,26rem)] overflow-auto rounded-xl border border-slate-200 bg-white p-2 shadow-lg">
         <label className="flex items-center gap-2 rounded-md p-2 text-sm hover:bg-slate-50">
           <input type="checkbox" checked={values.length === 0} onChange={() => onChange([])} className="accent-violet-700" /> Todos

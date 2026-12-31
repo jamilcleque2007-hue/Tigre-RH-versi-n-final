@@ -83,34 +83,43 @@ export default function AttendanceGrade({ participant, exams, editable, drafts }
   const score = grade?.score ?? null;
   const edit = (changes: GradeEdit | null) => drafts.edit(participant, examId, changes);
 
-  return <div className="flex flex-col items-center gap-1.5 py-1">
-    <select aria-label="Examen para calificar" disabled={drafts.busy} className="w-48 rounded-lg border border-slate-200 bg-white p-1.5 text-xs"
-      value={examId} onChange={event => setSelected(event.target.value)}>
-      <option value="" disabled>Selecciona un examen</option>
-      {exams.map(item => <option key={item.id} value={item.id}>
-        {examLabel(item.id, item.title)}{pending.some(change => change.examId === item.id) ? ' · Sin guardar'
-          : grades[item.id]?.score != null ? ' · ' + grades[item.id].score + '/20' : ''}
-      </option>)}
-    </select>
+  const approved = score != null && score >= minimumExamScore;
+  return <div className="mx-auto grid max-w-sm gap-1.5 text-left">
+    <div className="grid grid-cols-[minmax(0,1fr)_4.5rem] items-center gap-2">
+      <select aria-label="Examen para calificar" disabled={drafts.busy}
+        title={exams.find(item => item.id === examId)?.title}
+        className="h-9 w-full min-w-0 truncate rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-800"
+        value={examId} onChange={event => setSelected(event.target.value)}>
+        <option value="" disabled>Elegir examen</option>
+        {exams.map(item => <option key={item.id} value={item.id}>
+          {examLabel(item.id, item.title)}{pending.some(change => change.examId === item.id) ? ' · Sin guardar'
+            : item.id !== examId && grades[item.id]?.score != null ? ' · ' + grades[item.id].score + '/20' : ''}
+        </option>)}
+      </select>
+      <label className="flex h-9 items-center rounded-lg border border-slate-200 bg-white px-1.5 text-xs focus-within:border-indigo-500">
+        <input aria-label="Nota del examen" inputMode="decimal" type="text"
+          value={grade?.attemptId ? score ?? '' : draft?.score ?? score ?? ''} disabled={!examId || !editable || !!grade?.attemptId || drafts.busy}
+          placeholder="—" className="w-full min-w-0 bg-transparent p-0 text-center font-bold tabular-nums text-slate-900 focus-visible:shadow-none"
+          onChange={event => edit({ score: event.target.value })} />
+        <span className="text-slate-500">/20</span>
+      </label>
+    </div>
     {examId && <>
-      <input aria-label="Nota del examen" inputMode="decimal" type="text"
-        value={grade?.attemptId ? score ?? '' : draft?.score ?? score ?? ''} disabled={!editable || !!grade?.attemptId || drafts.busy} placeholder="0-20"
-        className="w-20 rounded-lg border border-slate-200 bg-white px-2 py-1 text-center text-xs font-black disabled:bg-slate-100"
-        onChange={event => edit({ score: event.target.value })} />
-      {score != null && draft?.score === undefined && <span className={'text-[10px] font-bold ' + (score >= minimumExamScore ? 'text-emerald-700' : 'text-rose-700')}>
-        {score >= minimumExamScore ? 'Aprobado' : 'Desaprobado'}{grade?.attemptId && ' · Automática'}
-      </span>}
+      <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+        {draft ? <span className="font-semibold text-amber-700">Sin guardar · <button type="button"
+          disabled={drafts.busy} className="underline" onClick={() => edit(null)}>Descartar</button></span>
+          : score == null ? <span className="text-slate-500">Sin nota</span>
+          : <span className={'rounded-md px-2 py-0.5 font-semibold ' + (approved ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800')}>
+            {approved ? 'Aprobado' : 'Desaprobado'}{grade?.attemptId && ' · Automática'}
+          </span>}
+        {failed ? <strong className="text-rose-700">No puede continuar</strong>
+          : average != null && <span className="text-slate-600">Promedio <strong>{average}/20</strong></span>}
+      </div>
       <textarea value={draft?.observation ?? grade?.observation ?? ''}
-        aria-label="Observación del examen" maxLength={3000} disabled={!editable || drafts.busy} rows={2}
+        aria-label="Observación del examen" maxLength={3000} disabled={!editable || drafts.busy} rows={1}
         onChange={event => edit({ observation: event.target.value })}
-        className="w-44 resize-none rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] disabled:bg-slate-100" placeholder="Observación" />
-      {draft && <span className="text-[10px] font-semibold text-amber-700">Sin guardar · <button type="button"
-        disabled={drafts.busy} className="underline" onClick={() => edit(null)}>Descartar</button></span>}
+        className="w-full resize-y rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-600 focus:min-h-16 disabled:bg-slate-50"
+        placeholder="Observación" />
     </>}
-    <span className="text-[10px] text-slate-600">
-      {failed ? <strong className="block text-rose-700">No puede continuar · Examen desaprobado</strong>
-        : average != null && <strong>Promedio {average}/20 · </strong>}
-      Mínimo {minimumExamScore} por examen
-    </span>
   </div>;
 }

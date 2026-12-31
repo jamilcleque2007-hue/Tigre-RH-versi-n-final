@@ -41,7 +41,8 @@ import { getBusinessDayDate, getTrainingDaysCount } from '../utils/trainingDays'
 import { hasCampaignOjt } from '../../backend/src/services/trainingSchedule';
 import { isAttendanceWindowOpen } from '../utils/time';
 import { getSessionTrainerNames, isSessionInitialTrainer, isSessionOjtTrainer } from '../utils/trainingAssignments';
-import { examResult, passedExams, standardExams, type ExamOption } from '../../backend/src/services/examTypes';
+import { examResult, minimumExamScore, passedExams, standardExams, type ExamOption } from '../../backend/src/services/examTypes';
+import { Multiselect } from './certification/CertificationUI';
 import AttendanceGrade, { useGradeDrafts } from './AttendanceGrade';
 import { getSessionExams, type GradeUpdate, getParticipantCvUrlRemote, uploadParticipantCvRemote, getAttendanceEvidenceRemote } from '../services/operationService';
 import * as XLSX from 'xlsx';
@@ -120,6 +121,8 @@ const CV_ALLOWED_TYPES = [
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 ];
 const CV_ALLOWED_EXTENSIONS = /\.(pdf|doc|docx)$/i;
+
+const filterOptions = (items: string[]) => items.map(name => ({ id: name, name }));
 
 const ATTENDANCE_OPTIONS: Array<{ value: AttendanceStatus; label: string }> = [
   { value: 'Asistió', label: 'Asistió' },
@@ -251,12 +254,23 @@ export default function AttendanceControl({
   // Collapsible Filters Panel
   const [showFiltersPanel, setShowFiltersPanel] = useState(false);
 
-  // New Search Filters
-  const [filterAttendanceStatus, setFilterAttendanceStatus] = useState<string>('Todos');
-  const [filterFinalStatus, setFilterFinalStatus] = useState<string>('Todos');
-  const [filterAltaStatus, setFilterAltaStatus] = useState<string>('Todos');
-  const [filterObservationsOnly, setFilterObservationsOnly] = useState<string>('Todos'); // 'Todos', 'Con observaciones', 'Sin observaciones'
-  const [filterUnmarkedOnly, setFilterUnmarkedOnly] = useState<string>('Todos'); // 'Todos', 'Sin registrar', 'Registrado'
+  const [filterAttendanceStatus, setFilterAttendanceStatus] = useState<string[]>([]);
+  const [filterFinalStatus, setFilterFinalStatus] = useState<string[]>([]);
+  const [filterAltaStatus, setFilterAltaStatus] = useState<string[]>([]);
+  const [filterObservationsOnly, setFilterObservationsOnly] = useState<string[]>([]);
+  const [filterUnmarkedOnly, setFilterUnmarkedOnly] = useState<string[]>([]);
+  const activeFilters = [filterAttendanceStatus, filterFinalStatus, filterAltaStatus, filterObservationsOnly, filterUnmarkedOnly]
+    .filter(values => values.length).length;
+  const filtersRef = React.useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!showFiltersPanel) return;
+    const close = (event: PointerEvent) => {
+      const open = filtersRef.current?.querySelector('details[open]');
+      if (open && !open.contains(event.target as Node)) open.removeAttribute('open');
+    };
+    document.addEventListener('pointerdown', close);
+    return () => document.removeEventListener('pointerdown', close);
+  }, [showFiltersPanel]);
 
   // Modal states
   const [showDesistioModal, setShowDesistioModal] = useState(false);
@@ -581,8 +595,8 @@ export default function AttendanceControl({
       if (!matchesSearch) return false;
 
       const dayRecord = attendanceMap[`${p.id}_${selectedDay}`];
-      const attStatus = dayRecord ? dayRecord.estado_asistencia : 'Pendiente';
-      if (filterAttendanceStatus !== 'Todos' && normalizeStatus(attStatus) !== normalizeStatus(filterAttendanceStatus)) {
+      const attStatus = isPendingStatus(dayRecord?.estado_asistencia) ? 'Pendiente' : dayRecord?.estado_asistencia;
+      if (filterAttendanceStatus.length && !filterAttendanceStatus.some(status => normalizeStatus(attStatus) === normalizeStatus(status))) {
         return false;
       }
 
@@ -599,7 +613,7 @@ export default function AttendanceControl({
         computedStatus = 'En riesgo';
       } else if (rowAttendance.filter(a => isPresentStatus(a?.estado_asistencia)).length === trainingDays.length) {
         const conf = confirmationsMap[p.id];
-        computedStatus = conf?.estado_alta === 'Alta confirmada' || p.estado_alta === 'Alta confirmada'
+        computedStatus = conf?.estado_alta === 'Alta confirmada' || p.estado_alta === 'Alta confirmada' || p.estado_final === 'Alta confirmada'
           ? 'Alta confirmada'
           : conf?.estado_alta === 'No alta' || p.estado_alta === 'No alta' || (session.training_model === 'split_ojt' && phase === 'ojt' ? p.resultado_formacion_ojt : p.resultado_formacion) === 'No apto'
             ? 'Completó capacitación'
@@ -608,27 +622,31 @@ export default function AttendanceControl({
         computedStatus = 'En formación';
       }
 
-      if (filterFinalStatus !== 'Todos' && computedStatus !== filterFinalStatus) {
+      if (filterFinalStatus.length && !filterFinalStatus.includes(computedStatus || 'Pendiente de gestión')) {
         return false;
       }
 
       const conf = confirmationsMap[p.id];
-      const altaStatusVal = conf ? conf.estado_alta : 'Pendiente de alta';
-      if (filterAltaStatus !== 'Todos' && altaStatusVal !== filterAltaStatus) {
+      const altaStatusVal = conf?.estado_alta || p.estado_alta || 'Pendiente de alta';
+      if (filterAltaStatus.length && !filterAltaStatus.includes(altaStatusVal)) {
         return false;
       }
 
       const hasAnyObservation = rowAttendance.some(a => a?.observacion?.trim()) || p.observacion?.trim();
-      if (filterObservationsOnly === 'Con observaciones' && !hasAnyObservation) return false;
-      if (filterObservationsOnly === 'Sin observaciones' && hasAnyObservation) return false;
+      if (filterObservationsOnly.length && !filterObservationsOnly.includes(hasAnyObservation ? 'Con novedades / Obs' : 'Sin novedades / Obs')) return false;
 
       const isUnmarked = !dayRecord || isPendingStatus(dayRecord.estado_asistencia);
-      if (filterUnmarkedOnly === 'Sin registrar' && !isUnmarked) return false;
-      if (filterUnmarkedOnly === 'Registrado' && isUnmarked) return false;
+      if (filterUnmarkedOnly.length && !filterUnmarkedOnly.includes(isUnmarked ? 'Pendientes de marcas' : 'Marcados')) return false;
 
       return true;
     });
   }, [participants, session.id, session.training_days, phase, attendance, searchTerm, selectedDay, attendanceMap, confirmationsMap, trainingDays, filterAttendanceStatus, filterFinalStatus, filterAltaStatus, filterObservationsOnly, filterUnmarkedOnly]);
+
+  // Keep bulk changes limited to participants still visible after filtering.
+  useEffect(() => {
+    const visible = new Set(filteredParts.map(person => person.id));
+    setSelectedParticipants(previous => previous.every(id => visible.has(id)) ? previous : previous.filter(id => visible.has(id)));
+  }, [filteredParts]);
 
   // Attendance metrics & progress indicators (Item 6)
   const stats = useMemo(() => {
@@ -969,9 +987,9 @@ export default function AttendanceControl({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="@container space-y-6">
       {/* Top Navigation Row */}
-      <div className="flex justify-between items-center glass-card p-4 rounded-xl">
+      <div className="flex flex-wrap justify-between items-center gap-2 glass-card p-4 rounded-xl">
         <button
           disabled={gradeDrafts.busy}
           onClick={() => { if ((!draftCount && !pendingGrades) || window.confirm('Hay cambios sin guardar. ¿Salir de Asistencia?')) onGoBack(); }}
@@ -981,7 +999,7 @@ export default function AttendanceControl({
           Volver a Capacitaciones
         </button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={handleExportAttendanceExcel}
             className="bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs px-3 py-2 rounded-xl border border-slate-200 flex items-center gap-1.5 cursor-pointer transition-colors"
@@ -1064,7 +1082,7 @@ export default function AttendanceControl({
       </div>
 
       {/* ðŸ“Š INDICADORES VISUALES Y METRICAS DEL DIA */}
-      <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">
+      <div className="grid grid-cols-2 @[40rem]:grid-cols-4 @[81rem]:grid-cols-8 gap-3">
         {/* Total Card */}
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex items-center gap-3">
           <div className="p-3 bg-blue-50 text-blue-600 rounded-xl">
@@ -1178,10 +1196,10 @@ export default function AttendanceControl({
       )}
 
       {/* Main Grid: Days tabs & Table */}
-      <div className="glass-card rounded-2xl overflow-hidden shadow-md">
+      <div className="glass-card rounded-2xl shadow-md @container">
         {/* Day selection tabs & Controls */}
-        <div className="bg-slate-950/5 border-b border-white/10 p-4 space-y-4">
-          <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
+        <div className="rounded-t-2xl bg-slate-950/5 border-b border-white/10 p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-1.5 flex-wrap">
               <span className="text-slate-400 text-xs font-bold uppercase tracking-wider mr-2">Día de Control:</span>
               {trainingDays.map(day => (
@@ -1200,14 +1218,14 @@ export default function AttendanceControl({
                   }`}
                 >
                   Día {day}
-                  <span className="block text-[9px] font-normal opacity-80 mt-0.5">{getDayDate(day).substring(5)}</span>
+                  <span className="block text-[9px] font-normal opacity-80 mt-0.5">{getDayDate(day).slice(5, 10)}</span>
                 </button>
               ))}
             </div>
 
             {/* Controls Bar: Search, Filters toggle, Sync */}
-            <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
-              <div className="relative min-w-44 flex-1 lg:w-52">
+            <div className="flex flex-[1_1_48rem] flex-wrap items-center justify-end gap-2">
+              <div className="relative min-w-52 flex-1 @[80rem]:max-w-sm">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-3.5 h-3.5" />
                 <input
                   type="text"
@@ -1221,13 +1239,13 @@ export default function AttendanceControl({
               <button
                 onClick={() => setShowFiltersPanel(!showFiltersPanel)}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
-                  showFiltersPanel || filterAttendanceStatus !== 'Todos' || filterFinalStatus !== 'Todos' || filterAltaStatus !== 'Todos' || filterObservationsOnly !== 'Todos' || filterUnmarkedOnly !== 'Todos'
+                  showFiltersPanel || activeFilters > 0
                     ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
                     : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
                 }`}
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
-                <span>Filtros</span>
+                <span>Filtros{activeFilters > 0 && ' (' + activeFilters + ')'}</span>
                 <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${showFiltersPanel ? 'rotate-180' : ''}`} />
               </button>
 
@@ -1260,114 +1278,37 @@ export default function AttendanceControl({
           {draftCount > 0 && <p role="status" className="text-xs font-semibold text-amber-700">{draftCount} marcas pendientes de guardar</p>}
           {saveError && <p role="alert" className="text-xs font-semibold text-rose-700">{saveError}</p>}
           {showSaveFeedback && <p role="status" className="text-xs font-semibold text-emerald-700">Turno {savedShift} guardado en el sistema.</p>}
-          {/* Collapsible Filter Panel (Item 4) */}
           {showFiltersPanel && (
-            <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-inner grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 animate-in fade-in slide-in-from-top-2 duration-200">
-              {/* Filter 1: Attendance Status */}
-              <div className="space-y-1">
-                <label className="block text-[10px] font-bold text-slate-400 uppercase">Estado en Día {selectedDay}</label>
-                <select
-                  value={filterAttendanceStatus}
-                  onChange={(e) => setFilterAttendanceStatus(e.target.value)}
-                  className="w-full text-xs bg-slate-50 border border-slate-200 rounded-lg p-1.5 outline-hidden focus:ring-1 focus:ring-indigo-500 font-semibold"
-                >
-                  <option value="Todos">Todos</option>
-                  <option value="Pendiente">Pendiente</option>
-                  <option value="Asistió">Asistió</option>
-                  <option value="Tardanza">Tardanza</option>
-                  <option value="Faltó">Faltó</option>
-                  <option value="Descanso médico">Descanso médico (DM)</option>
-                  <option value="Feriado">Feriado</option>
-                  <option value="Desistió">Desistió</option>
-                  <option value="Baja">Baja</option>
-                </select>
-              </div>
-
-              {/* Filter 2: Final Status */}
-              <div className="space-y-1">
-                <label className="block text-[10px] font-bold text-slate-400 uppercase">Estado Final</label>
-                <select
-                  value={filterFinalStatus}
-                  onChange={(e) => setFilterFinalStatus(e.target.value)}
-                  className="w-full text-xs bg-slate-50 border border-slate-200 rounded-lg p-1.5 outline-hidden focus:ring-1 focus:ring-indigo-500 font-semibold"
-                >
-                  <option value="Todos">Todos</option>
-                  <option value="Pendiente de gestión">Pendiente de gestión</option>
-                  <option value="En formación">En formación</option>
-                  <option value="Completó capacitación">Completó capacitación</option>
-                  <option value="Desistió">Desistió</option>
-                  <option value="No asistió">No asistió</option>
-                  <option value="En riesgo">En riesgo</option>
-                  <option value="Pendiente de alta">Pendiente de alta</option>
-                  <option value="Alta confirmada">Alta confirmada</option>
-                </select>
-              </div>
-
-              {/* Filter 3: Alta Status */}
-              <div className="space-y-1">
-                <label className="block text-[10px] font-bold text-slate-400 uppercase">Estado de Alta</label>
-                <select
-                  value={filterAltaStatus}
-                  onChange={(e) => setFilterAltaStatus(e.target.value)}
-                  className="w-full text-xs bg-slate-50 border border-slate-200 rounded-lg p-1.5 outline-hidden focus:ring-1 focus:ring-indigo-500 font-semibold"
-                >
-                  <option value="Todos">Todos</option>
-                  <option value="Alta confirmada">Alta confirmada</option>
-                  <option value="Pendiente de alta">Pendiente de alta</option>
-                  <option value="No alta">No alta</option>
-                </select>
-              </div>
-
-              {/* Filter 4: Observations */}
-              <div className="space-y-1">
-                <label className="block text-[10px] font-bold text-slate-400 uppercase">Novedades / Observaciones</label>
-                <select
-                  value={filterObservationsOnly}
-                  onChange={(e) => setFilterObservationsOnly(e.target.value)}
-                  className="w-full text-xs bg-slate-50 border border-slate-200 rounded-lg p-1.5 outline-hidden focus:ring-1 focus:ring-indigo-500 font-semibold"
-                >
-                  <option value="Todos">Todos</option>
-                  <option value="Con observaciones">Con novedades / Obs</option>
-                  <option value="Sin observaciones">Sin novedades / Obs</option>
-                </select>
-              </div>
-
-              {/* Filter 5: Registration state & Clean */}
-              <div className="space-y-1 flex flex-col justify-between">
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-400 uppercase">Registro Asistencia</label>
-                  <select
-                    value={filterUnmarkedOnly}
-                    onChange={(e) => setFilterUnmarkedOnly(e.target.value)}
-                    className="w-full text-xs bg-slate-50 border border-slate-200 rounded-lg p-1.5 outline-hidden focus:ring-1 focus:ring-indigo-500 font-semibold"
-                  >
-                    <option value="Todos">Todos</option>
-                    <option value="Sin registrar">Pendientes de marcas</option>
-                    <option value="Registrado">Marcados</option>
-                  </select>
-                </div>
-                
-                <button
-                  onClick={() => {
-                    setFilterAttendanceStatus('Todos');
-                    setFilterFinalStatus('Todos');
-                    setFilterAltaStatus('Todos');
-                    setFilterObservationsOnly('Todos');
-                    setFilterUnmarkedOnly('Todos');
-                  }}
-                  className="w-full mt-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold py-1 rounded-md flex items-center justify-center gap-1 border border-slate-300 transition-colors cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  Limpiar Filtros
+            <div ref={filtersRef} className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 @[30rem]:grid-cols-2 @[60rem]:grid-cols-5 [&_summary]:truncate [&_summary]:text-xs [&_input]:min-h-0 [&_label]:text-xs [&_details>div]:w-full">
+              <div className="col-span-full flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-700">Filtros de asistencia</span>
+                <button type="button" onClick={() => {
+                  setFilterAttendanceStatus([]);
+                  setFilterFinalStatus([]);
+                  setFilterAltaStatus([]);
+                  setFilterObservationsOnly([]);
+                  setFilterUnmarkedOnly([]);
+                }} className="inline-flex items-center gap-1.5 justify-self-end text-xs font-semibold text-indigo-700 hover:underline">
+                  <RotateCcw className="h-3.5 w-3.5" /> Limpiar filtros
                 </button>
               </div>
+              <Multiselect group="attendance" label={'Estado en día ' + selectedDay} values={filterAttendanceStatus} onChange={setFilterAttendanceStatus}
+                options={[{ id: 'Pendiente', name: 'Pendiente' }, ...ATTENDANCE_OPTIONS.map(option => ({ id: option.value, name: option.label }))]} />
+              <Multiselect group="attendance" label="Estado final" values={filterFinalStatus} onChange={setFilterFinalStatus}
+                options={filterOptions(['Pendiente de gestión', 'En formación', 'Completó capacitación', 'Desistió', 'No asistió', 'En riesgo', 'Pendiente de alta', 'Alta confirmada'])} />
+              <Multiselect group="attendance" label="Estado de alta" values={filterAltaStatus} onChange={setFilterAltaStatus}
+                options={filterOptions(['Alta confirmada', 'Pendiente de alta', 'No alta'])} />
+              <Multiselect group="attendance" label="Novedades / Observaciones" values={filterObservationsOnly} onChange={setFilterObservationsOnly}
+                options={filterOptions(['Con novedades / Obs', 'Sin novedades / Obs'])} />
+              <Multiselect group="attendance" label="Registro de asistencia" values={filterUnmarkedOnly} onChange={setFilterUnmarkedOnly}
+                options={filterOptions(['Pendientes de marcas', 'Marcados'])} />
             </div>
           )}
         </div>
 
         {/* Bulk Actions Bar */}
         {!isTimeLocked && filteredParts.length > 0 && (
-          <div className="bg-slate-50/50 px-4 py-3 border-b border-slate-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
+          <div className="bg-slate-50/50 px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="flex items-center gap-2">
               <span className="font-semibold text-slate-600">Marcado Masivo:</span>
               <span className="bg-indigo-100 text-indigo-700 font-bold px-2.5 py-0.5 rounded-full text-[10px]">
@@ -1375,7 +1316,7 @@ export default function AttendanceControl({
               </span>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <select
                 value={bulkStatus}
                 onChange={(e) => setBulkStatus(e.target.value as AttendanceStatus)}
@@ -1407,8 +1348,8 @@ export default function AttendanceControl({
             No se encontraron participantes inscritos para esta capacitación.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
+          <div className="overflow-x-auto rounded-b-2xl">
+            <table className="w-full min-w-[74rem] text-left border-collapse text-xs [&_select]:min-h-8 [&_input]:min-h-0 [&_textarea]:min-h-8 [&_th]:px-2 [&_th]:py-3">
               <thead className="bg-slate-50 text-slate-500 font-bold uppercase tracking-wider text-[10px]">
                 <tr>
                   {!isTimeLocked && (
@@ -1421,17 +1362,17 @@ export default function AttendanceControl({
                       />
                     </th>
                   )}
-                  <th className="p-4">DNI / Candidato</th>
+                  <th className="min-w-[13rem] sm:sticky sm:left-0 sm:z-10 bg-slate-50">DNI / Candidato</th>
                   {trainingDays.map(dayNum => (
-                    <th key={dayNum} className={`p-4 text-center ${selectedDay === dayNum ? 'bg-indigo-50/50 text-indigo-700 font-bold' : ''}`}>
+                    <th key={dayNum} className={`whitespace-nowrap text-center ${selectedDay === dayNum ? 'bg-indigo-50/50 text-indigo-700 font-bold' : ''}`}>
                       Día {dayNum}
                     </th>
                   ))}
-                  {showEvaluation && <th className="p-4 text-center">Evaluación</th>}
+                  {showEvaluation && <th className="p-4 text-center">Evaluación<span className="block text-[11px] font-medium normal-case tracking-normal">Mínimo {minimumExamScore} por examen</span></th>}
                   {showOutcome && <th className="p-4 text-center">Resultado formación</th>}
                   {session.training_model === 'split_ojt' && phase === 'ojt' && <th className="p-4 text-center">Ventas</th>}
-                  <th className="p-4">Estado Final</th>
-                  <th className="p-4">Deserción / Obs</th>
+                  <th className="min-w-28 text-center">Estado final</th>
+                  <th className="min-w-28">Deserción / Obs</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1479,9 +1420,9 @@ export default function AttendanceControl({
                       )}
 
                       {/* Candidate details */}
-                      <td className="p-4">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="font-semibold text-slate-800 text-sm">
+                      <td className="bg-white px-2 py-3 sm:sticky sm:left-0">
+                        <div className="flex flex-wrap items-center justify-between gap-x-2">
+                          <div className="min-w-0 flex-[1_1_10rem] break-words font-semibold text-slate-800 text-sm">
                             {part.nombres} {part.apellidos}
                           </div>
                           <div className="flex items-center gap-1">
@@ -1514,10 +1455,9 @@ export default function AttendanceControl({
                             )}
                           </div>
                         </div>
-                        <div className="flex gap-2 text-[10px] text-slate-400 font-mono mt-0.5">
-                          <span>DNI: {part.dni}</span>
-                          <span>?</span>
-                          <span>Cel: {part.celular}</span>
+                        <div className="mt-1 flex flex-wrap gap-x-2 text-[11px] tabular-nums text-slate-600">
+                          <span>DNI {part.dni}</span>
+                          {part.celular && <span>Cel. {part.celular}</span>}
                         </div>
                         <div className="mt-1 text-[10px] text-slate-500 font-semibold">
                           Perfil: <span className="text-slate-700">{part.puesto || 'Sin perfil'}</span>
@@ -1576,7 +1516,7 @@ export default function AttendanceControl({
                                     <span className="text-slate-300 italic">No marcado</span>
                                   )
                                 ) : (
-                                  <select
+                                  <select style={{ width: 'clamp(7rem, 9vw, 12rem)' }} title={record?.estado_asistencia || 'Marcar asistencia'}
                                     value={isPendingStatus(record?.estado_asistencia) ? '' : record!.estado_asistencia}
                                     onChange={(e) => handleStatusChange(part, dayNum, e.target.value as AttendanceStatus)}
                                     className={`text-[11px] font-bold rounded-lg p-1.5 border ${
@@ -1607,7 +1547,7 @@ export default function AttendanceControl({
                       })}
 
                       {/* Evaluation score cell */}
-                      {showEvaluation && <td className="p-2 text-center bg-slate-50/60 min-w-[190px]">
+                      {showEvaluation && <td className="min-w-[15rem] bg-slate-50/60 p-2">
                         <AttendanceGrade participant={part} exams={exams} editable={canEditEvaluation(part)} drafts={gradeDrafts} />
                         {!showOutcome && <div className="flex flex-col items-center gap-1">
                           {canEditOutcome(part) ? <select
@@ -1634,7 +1574,7 @@ export default function AttendanceControl({
                       </td>}
 
                       {/* Resultado formación cell */}
-                      {showOutcome && <td className="p-2 text-center bg-indigo-50/5">
+                      {showOutcome && <td className="min-w-28 p-2 text-center bg-indigo-50/5">
                         {(() => {
                           const canMarkOutcome = canEditOutcome(part);
 
@@ -1723,8 +1663,8 @@ export default function AttendanceControl({
                       )}
 
                       {/* Final status display */}
-                      <td className="p-4">
-                        <span className={`px-2 py-1 rounded-full font-bold text-[10px] ${
+                      <td className="px-2 py-3 text-center">
+                        <span className={`inline-block rounded-xl px-2 py-1 text-[11px] font-semibold leading-tight ${
                           computedStatus === 'Alta confirmada' ? 'bg-emerald-100 text-emerald-800' :
                           computedStatus === 'En formación' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' :
                           computedStatus === 'Pendiente de alta' || computedStatus === 'Completó capacitación' ? 'bg-indigo-100 text-indigo-800' :
@@ -1737,13 +1677,13 @@ export default function AttendanceControl({
                       </td>
 
                       {/* Observation/Deserción Reason info */}
-                      <td className="p-4 max-w-[150px] truncate">
+                      <td className="max-w-[14rem] break-words px-2 py-3 text-xs">
                         {activeDesistioRecord || activeMedicalLeaveRecord ? (
                           <div className="text-[10px]" title={(activeDesistioRecord || activeMedicalLeaveRecord)?.observacion}>
-                            <p className={`font-semibold truncate ${activeMedicalLeaveRecord ? 'text-sky-700' : 'text-rose-600'}`}>
+                            <p className={`font-semibold ${activeMedicalLeaveRecord ? 'text-sky-700' : 'text-rose-600'}`}>
                               {activeMedicalLeaveRecord ? 'Descanso médico' : activeDesistioRecord?.motivo_desercion}
                             </p>
-                            <p className="text-slate-400 truncate italic">{(activeDesistioRecord || activeMedicalLeaveRecord)?.observacion}</p>
+                            <p className="text-slate-500 italic">{(activeDesistioRecord || activeMedicalLeaveRecord)?.observacion}</p>
                             {((activeDesistioRecord || activeMedicalLeaveRecord)?.evidencia_imagen || (activeDesistioRecord || activeMedicalLeaveRecord)?.evidencia_disponible) && (
                               <button
                                 type="button"
@@ -1755,7 +1695,7 @@ export default function AttendanceControl({
                             )}
                           </div>
                         ) : (
-                          <span className="text-slate-300 italic">Sin novedades</span>
+                          <span className="text-slate-500 italic">Sin novedades</span>
                         )}
                       </td>
                     </tr>

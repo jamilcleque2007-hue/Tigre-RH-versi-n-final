@@ -349,7 +349,7 @@ export const exportCertificationWorkspace = async (
           return question.type === 'grid' ? `${question.rows[index]} · ${option}` : option;
         }).filter(Boolean).join(' | ') : answer;
         sheetRows[1].rows.push([...identity, attempt.title, attempt.version, attempt.number, attempt.submittedAt || attempt.startedAt,
-          question.prompt, response, question.points, 'earned' in question ? question.earned : null,
+          question.prompt || (question.image ? 'Pregunta con imagen' : ''), response, question.points, 'earned' in question ? question.earned : null,
           'reinforcement' in question ? question.reinforcement : '', attempt.status, '']);
       }
     }

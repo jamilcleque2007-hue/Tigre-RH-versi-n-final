@@ -244,19 +244,22 @@ if (!database) {
     await call('/public/exam/start?examId=' + extra.id, { ...access, body: {}, expected: 409 });
     const extraPath = bankPath + '?examId=' + extra.id;
     const extraDraft = await call(extraPath, { uid: admin, method: 'PUT', body: { revision: 1, draft: {
-      ...fixtureDraft, title, description: 'Material de prueba', link: 'https://example.org/',
+      ...fixtureDraft, title, description: 'Material de prueba',
+      questions: fixtureDraft.questions.map(item => ({ ...item, link: 'https://example.org/caso' })),
       settings: { ...fixtureDraft.settings, passingScore: 10 },
     } } });
     await call(bankPath + '/publish?examId=' + extra.id, { uid: admin, body: { revision: extraDraft.revision } });
     assert.ok((await options()).some(item => item.id === extra.id && item.title === title));
     const next = await call('/public/exam/start?examId=' + extra.id, { ...access, body: {} }) as CoreResponse & {
-      details: { description: string }; settings: { passingScore: number };
+      details: { title: string; description: string }; settings: { passingScore: number };
     };
     assert.equal(next.settings.passingScore, 16);
+    assert.equal(next.details.title, title);
     assert.equal(next.details.description, 'Material de prueba');
     assert.equal(next.attempt.number, 1);
     assert.notEqual(next.attempt.id, attempt.id);
     assert.equal(next.attempt.questions[0].key, undefined);
+    assert.equal((next.attempt.questions[0] as { link?: string }).link, 'https://example.org/caso');
     const submit = '/public/exam/attempts/' + next.attempt.id + '/submit';
     await call(submit, { ...access, body: { answers: { fixture: [1] } } });
     await call(submit, { ...access, body: { answers: { fixture: [0] } } });
