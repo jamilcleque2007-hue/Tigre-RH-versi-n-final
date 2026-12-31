@@ -12,6 +12,9 @@ import {
   type AssessmentDraft, type ExamAnswers, type ExamScores,
 } from './certificationAssessmentPolicy.js';
 
+import { listExams, recordExamGrade } from './certificationExamCatalog.js';
+import { examLabel } from './examTypes.js';
+
 export { ensureCertificationAssessmentSchema } from './certificationAssessmentSchema.js';
 
 type BankRow = { draft: AssessmentDraft; revision: number };
@@ -21,6 +24,8 @@ type ExamAttempt = {
   generation_id: string;
   participant_id: string;
   campaign: CertificationCampaign;
+  exam_id: string;
+  verified_dni: string | null;
   version: number;
   number: number;
   actor: string;
@@ -53,56 +58,74 @@ const executiveView = ({ generation, participant }: ExecutiveContext) => ({
   participant: { id: participant.id, name: participant.name, dni: participant.dni },
 });
 
-const getBank = async (client: CertificationClient, campaign: CertificationCampaign, lock = false): Promise<BankRow> => {
+const getBank = async (client: CertificationClient, campaign: CertificationCampaign, lock = false, examId = 'theory1'): Promise<BankRow> => {
   const { rows } = await client.query<BankRow>(`
-    SELECT draft, revision FROM tigre_rh.cert_exam_bank WHERE campaign = $1
+    SELECT draft, revision FROM tigre_rh.${examId === 'theory1' ? 'cert_exam_bank' : 'cert_exam_item'}
+    WHERE campaign = $1 ${examId === 'theory1' ? '' : 'AND exam_id=$2'}
     ${lock ? 'FOR UPDATE' : ''}
-  `, [campaign]);
+  `, examId === 'theory1' ? [campaign] : [campaign, examId]);
   if (!rows[0]) throw new CertificationError(404, 'Campaña de certificación no disponible.');
   return rows[0];
 };
 
-const getVersion = async (client: CertificationClient, campaign: CertificationCampaign, version?: number): Promise<ExamVersion | undefined> => {
+const getVersion = async (client: CertificationClient, campaign: CertificationCampaign, version?: number, examId = 'theory1'): Promise<ExamVersion | undefined> => {
   const { rows } = await client.query<ExamVersion>(`
     SELECT version, content, published_at FROM tigre_rh.cert_exam_version
-    WHERE campaign = $1 AND ($2::integer IS NULL OR version = $2)
+    WHERE campaign = $1 AND exam_id=$3 AND ($2::integer IS NULL OR version = $2)
     ORDER BY version DESC LIMIT 1
-  `, [campaign, version ?? null]);
+  `, [campaign, version ?? null, examId]);
   return rows[0];
 };
 
-const getLatest = async (client: CertificationClient, generationId: string, participantId: string): Promise<ExamAttempt | undefined> => {
+const getLatest = async (client: CertificationClient, generationId: string, participantId: string, examId: string): Promise<ExamAttempt | undefined> => {
   const { rows } = await client.query<ExamAttempt>(`
     SELECT *, deadline_at <= clock_timestamp() AS deadline_reached
-    FROM tigre_rh.cert_exam_attempt WHERE generation_id = $1 AND participant_id = $2
+    FROM tigre_rh.cert_exam_attempt WHERE generation_id = $1 AND participant_id = $2 AND exam_id=$3
     ORDER BY number DESC LIMIT 1 FOR UPDATE
-  `, [generationId, participantId]);
+  `, [generationId, participantId, examId]);
   return rows[0];
 };
 
 export const getExamLinkReady = async (client: CertificationClient, campaign: CertificationCampaign) => {
-  const published = await getVersion(client, campaign);
-  return Boolean(published && publicationBlockers(published.content).length === 0);
+  for (const option of await listExams(client, campaign, true)) {
+    const published = await getVersion(client, campaign, undefined, option.id);
+    if (published && !publicationBlockers(published.content).length) return true;
+  }
+  return false;
 };
 
-export const getAssessmentBank = async (client: CertificationClient, user: AuthenticatedUser, campaign: CertificationCampaign) => {
+export const createExam = async (client: CertificationClient, user: AuthenticatedUser, campaign: CertificationCampaign, title: string) => {
+  await requireCampaignEditor(client, user, campaign);
+  await getBank(client, campaign, true);
+  const options = await listExams(client, campaign);
+  if (options.some(o => o.title.toLowerCase() === title.toLowerCase())) throw new CertificationError(409, 'Ya existe un examen con ese título.');
+  const id = 'extra-' + randomUUID();
+  const draft = { title, questions: [], settings: { confirmed: false, passingScore: 16, durationMinutes: null,
+    randomize: false, showScore: false, allowRecovery: false } };
+  await client.query('INSERT INTO tigre_rh.cert_exam_item(campaign,exam_id,draft) VALUES ($1,$2,$3)', [campaign,id,draft]);
+  await recordCertificationAudit(client, user.uid, 'exam.create', campaign, { examId: id });
+  return { id };
+};
+
+export const getAssessmentBank = async (client: CertificationClient, user: AuthenticatedUser, campaign: CertificationCampaign, examId = 'theory1') => {
   requireCertificationPanel(user);
   if (user.rol !== 'Administrador' &&
     !(await getPanelScope(client, user)).generations.some((generation) => generation.campaign === campaign)) {
     throw new CertificationError(403, 'La campaña no está asignada a tu perfil.');
   }
-  const bank = await getBank(client, campaign);
+  const bank = await getBank(client, campaign, false, examId);
+  const exams = await listExams(client, campaign);
   const { rows } = await client.query<Pick<ExamVersion, 'version' | 'published_at'>>(`
-    SELECT version, published_at FROM tigre_rh.cert_exam_version WHERE campaign = $1 ORDER BY version DESC
-  `, [campaign]);
+    SELECT version, published_at FROM tigre_rh.cert_exam_version WHERE campaign = $1 AND exam_id=$2 ORDER BY version DESC
+  `, [campaign, examId]);
   const versions = rows.map((row) => ({ version: row.version, publishedAt: asDate(row.published_at) }));
   if (user.rol === 'Coordinador') {
-    const published = await getVersion(client, campaign);
+    const published = await getVersion(client, campaign, undefined, examId);
     const draft = published?.content ?? bank.draft;
     return {
       draft: { ...draft, questions: draft.questions.map((question) => ({ ...question, key: null, reinforcement: '', reviewGuide: '' })) },
       revision: bank.revision,
-      versions,
+      versions, exams,
       blockers: [],
       canEdit: false,
       canConfigure: false,
@@ -111,7 +134,7 @@ export const getAssessmentBank = async (client: CertificationClient, user: Authe
   const writable = !user.module_view_only?.includes('formacion:certificacion');
   return {
     ...bank,
-    versions,
+    versions, exams,
     blockers: publicationBlockers(bank.draft),
     canEdit: writable,
     canConfigure: writable && user.rol === 'Administrador',
@@ -119,45 +142,56 @@ export const getAssessmentBank = async (client: CertificationClient, user: Authe
 };
 
 export const saveAssessmentBank = async (
-  client: CertificationClient, user: AuthenticatedUser, campaign: CertificationCampaign, draft: AssessmentDraft, revision: number,
+  client: CertificationClient, user: AuthenticatedUser, campaign: CertificationCampaign, draft: AssessmentDraft, revision: number, examId = 'theory1',
 ) => {
   await requireCampaignEditor(client, user, campaign);
-  const bank = await getBank(client, campaign, true);
+  const bank = await getBank(client, campaign, true, examId);
   if (bank.revision !== revision) throw new CertificationError(409, 'El borrador cambió. Vuelve a cargarlo para editar.');
-  const settings = user.rol === 'Administrador' ? draft.settings : bank.draft.settings;
+  if (draft.title && draft.title !== bank.draft.title) {
+    const options = await listExams(client, campaign);
+    if (options.some(item => item.id !== examId && item.title.toLowerCase() === draft.title!.toLowerCase())) {
+      throw new CertificationError(409, 'Ya existe otro examen con ese título.');
+    }
+  }
+  const settings = { ...(user.rol === 'Administrador' ? draft.settings : bank.draft.settings), passingScore: 16 };
   await client.query(`
-    UPDATE tigre_rh.cert_exam_bank
+    UPDATE tigre_rh.${examId === 'theory1' ? 'cert_exam_bank' : 'cert_exam_item'}
     SET draft = $2, revision = revision + 1, updated_at = now() WHERE campaign = $1
-  `, [campaign, JSON.stringify({ questions: draft.questions, settings })]);
-  await recordCertificationAudit(client, user.uid, 'exam.draft', campaign, { revision: revision + 1 });
-  return getAssessmentBank(client, user, campaign);
+    ${examId === 'theory1' ? '' : 'AND exam_id=$3'}
+  `, [campaign, JSON.stringify({ ...draft, settings }), ...(examId === 'theory1' ? [] : [examId])]);
+  await recordCertificationAudit(client, user.uid, 'exam.draft', campaign, { examId, revision: revision + 1 });
+  return getAssessmentBank(client, user, campaign, examId);
 };
 
 export const publishAssessmentBank = async (
-  client: CertificationClient, user: AuthenticatedUser, campaign: CertificationCampaign, revision: number,
+  client: CertificationClient, user: AuthenticatedUser, campaign: CertificationCampaign, revision: number, examId = 'theory1',
 ) => {
   await requireCampaignEditor(client, user, campaign);
-  const bank = await getBank(client, campaign, true);
+  const bank = await getBank(client, campaign, true, examId);
   if (bank.revision !== revision) throw new CertificationError(409, 'El borrador cambió. Vuelve a cargarlo para publicar.');
+  bank.draft.settings.passingScore = 16;
   const blockers = publicationBlockers(bank.draft);
   if (blockers.length) throw new CertificationError(422, blockers.join(' '));
-  const published = await getVersion(client, campaign);
+  const published = await getVersion(client, campaign, undefined, examId);
   if (published && JSON.stringify(assessmentDraft.parse(published.content)) === JSON.stringify(assessmentDraft.parse(bank.draft))) {
-    return getAssessmentBank(client, user, campaign);
+    return getAssessmentBank(client, user, campaign, examId);
   }
-  const version = (published?.version ?? 0) + 1;
-  await client.query(`
-    INSERT INTO tigre_rh.cert_exam_version (campaign, version, content, published_by) VALUES ($1, $2, $3, $4)
-  `, [campaign, version, JSON.stringify(bank.draft), user.uid]);
-  await recordCertificationAudit(client, user.uid, 'exam.publish', campaign, { version });
-  return getAssessmentBank(client, user, campaign);
+  // The existing version key is shared across exams in each campaign.
+  await client.query('SELECT pg_advisory_xact_lock(741468,hashtext($1))', [campaign]);
+  const { rows: [{ version }] } = await client.query<{ version: number }>(`
+    INSERT INTO tigre_rh.cert_exam_version (campaign, version, content, published_by, exam_id)
+    SELECT $1, COALESCE(MAX(version),0)+1, $2::jsonb, $3, $4 FROM tigre_rh.cert_exam_version WHERE campaign=$1
+    RETURNING version
+  `, [campaign, JSON.stringify(bank.draft), user.uid, examId]);
+  await recordCertificationAudit(client, user.uid, 'exam.publish', campaign, { examId, version });
+  return getAssessmentBank(client, user, campaign, examId);
 };
 
-const getGrant = async (client: CertificationClient, generationId: string, participantId: string, number: number) => {
+const getGrant = async (client: CertificationClient, generationId: string, participantId: string, number: number, examId: string) => {
   const { rowCount } = await client.query(`
     SELECT number FROM tigre_rh.cert_exam_recovery
-    WHERE generation_id = $1 AND participant_id = $2 AND number = $3
-  `, [generationId, participantId, number]);
+    WHERE generation_id = $1 AND participant_id = $2 AND number = $3 AND exam_id=$4
+  `, [generationId, participantId, number, examId]);
   return Boolean(rowCount);
 };
 
@@ -173,7 +207,7 @@ const shuffled = (ids: string[]) => {
 const attemptView = (row: ExamAttempt, version: ExamVersion) => {
   const questions = new Map(version.content.questions.map((question) => [question.id, question]));
   return {
-    id: row.id, version: row.version, number: row.number,
+    id: row.id, version: row.version, number: row.number, examId: row.exam_id, title: version.content.title || examLabel(row.exam_id),
     questions: row.question_order.map((id) => {
       const { key: _key, reviewGuide: _reviewGuide, reinforcement: _reinforcement, ...question } = questions.get(id)!;
       return question;
@@ -203,7 +237,7 @@ const finishExam = async (
 ): Promise<ExamAttempt> => {
   if (row.submitted_at) return row;
   const scores = scoreExam(version.content.questions, answers);
-  const result = summarizeExamScores(scores, version.content.settings.passingScore!);
+  const result = summarizeExamScores(scores, 16);
   const { rows } = await client.query<ExamAttempt>(`
     UPDATE tigre_rh.cert_exam_attempt
     SET answers = $2, scores = $3, total = $4, status = $5, submitted_at = clock_timestamp()
@@ -214,9 +248,11 @@ const finishExam = async (
     if (timedOut) throw new CertificationError(409, 'No fue posible cerrar el intento.');
     return finishExam(client, context, row, version, row.answers, true);
   }
+  if (result.total !== null) await recordExamGrade(client, row.actor, row.generation_id, row.participant_id, row.exam_id,
+    { score: result.total, attemptId: row.id, dni: row.verified_dni ?? context.participant.dni });
   await recordCertificationActivity(client, {
     generation: context.generation, participant: context.participant, kind: 'exam',
-    summary: { score: result.total, total: result.total, status: result.status, completedAt: asDate(saved.submitted_at), version: saved.version, attempt: saved.number, maximum: 20 },
+    summary: { examId: row.exam_id, title: version.content.title || examLabel(row.exam_id), score: result.total, total: result.total, status: result.status, completedAt: asDate(saved.submitted_at), version: saved.version, attempt: saved.number, maximum: 20 },
   });
   await recordCertificationAudit(client, row.actor, 'exam.submit', saved.id, { version: saved.version, attempt: saved.number, timedOut });
   return saved;
@@ -230,40 +266,45 @@ const expireIfNecessary = async (client: CertificationClient, context: Executive
 };
 
 const publicSettings = (settings: Settings | undefined) => settings ? {
-  passingScore: settings.passingScore,
+  passingScore: 16,
   durationMinutes: settings.durationMinutes,
   randomize: settings.randomize,
   showScore: settings.showScore,
   allowRecovery: settings.allowRecovery,
 } : null;
 
+const examDetails = (draft: AssessmentDraft, examId: string) => ({
+  title: draft.title || examLabel(examId), description: draft.description, link: draft.link, image: draft.image,
+});
+
 export const getExecutiveExam = async (
-  client: CertificationClient, user: AuthenticatedUser, token: string, dni: string, start = false,
+  client: CertificationClient, user: AuthenticatedUser, token: string, dni: string, start = false, examId = 'theory1',
 ) => {
   const context = await requireExecutiveAccess(client, user, token, 'exam', dni);
   const { generation, participant } = context;
   if (start) await lockEnrollment(client, 'exam', generation.id, participant.id);
-  const published = await getVersion(client, generation.campaign);
-  let row = await getLatest(client, generation.id, participant.id);
-  let activeVersion = row ? await getVersion(client, row.campaign, row.version) : published;
+  const published = await getVersion(client, generation.campaign, undefined, examId);
+  let row = await getLatest(client, generation.id, participant.id, examId);
+  let activeVersion = row ? await getVersion(client, row.campaign, row.version, row.exam_id) : published;
+  if (row && row.actor !== user.uid) throw new CertificationError(403, 'El intento pertenece a otra cuenta.');
   if (!activeVersion) throw new CertificationError(409, 'El examen aún no se encuentra disponible.');
   if (row) {
     row = await expireIfNecessary(client, context, row, activeVersion);
   }
   let canStart = !!published && (!row || (Boolean(row.submitted_at) && row.total !== null && published.content.settings.allowRecovery
-    && await getGrant(client, generation.id, participant.id, row.number + 1)));
+    && await getGrant(client, generation.id, participant.id, row.number + 1, examId)));
   if (start && canStart && published) {
     const number = (row?.number ?? 0) + 1;
     const ids = published.content.questions.map((question) => question.id);
     const order = published.content.settings.randomize ? shuffled(ids) : ids;
     const { rows } = await client.query<ExamAttempt>(`
       INSERT INTO tigre_rh.cert_exam_attempt
-        (id, generation_id, participant_id, campaign, version, number, actor, question_order, started_at, deadline_at)
+        (id, generation_id, participant_id, campaign, version, number, actor, question_order, started_at, deadline_at, exam_id, verified_dni)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, clock_timestamp(),
-        CASE WHEN $9::int IS NULL THEN NULL ELSE clock_timestamp() + make_interval(mins => $9) END)
+        CASE WHEN $9::int IS NULL THEN NULL ELSE clock_timestamp() + make_interval(mins => $9) END, $10, $11)
       RETURNING *
     `, [randomUUID(), generation.id, participant.id, generation.campaign, published.version, number, user.uid,
-      JSON.stringify(order), published.content.settings.durationMinutes]);
+      JSON.stringify(order), published.content.settings.durationMinutes, examId, participant.dni]);
     row = rows[0];
     activeVersion = published;
     canStart = false;
@@ -272,6 +313,7 @@ export const getExecutiveExam = async (
   const { rows: [clock] } = await client.query<{ now: Date }>('SELECT clock_timestamp() AS now');
   return {
     ...executiveView(context),
+    details: examDetails(activeVersion.content, examId),
     attempt: row ? attemptView(row, activeVersion) : null,
     canStart,
     settings: publicSettings(activeVersion.content.settings),
@@ -283,9 +325,13 @@ export const saveExecutiveExam = async (
   client: CertificationClient, user: AuthenticatedUser, token: string, dni: string, id: string, answers: ExamAnswers, submit: boolean,
 ) => {
   const context = await requireExecutiveAccess(client, user, token, 'exam', dni);
-  const row = await getLatest(client, context.generation.id, context.participant.id);
+  const { rows: [target] } = await client.query<{ exam_id: string }>(
+    'SELECT exam_id FROM tigre_rh.cert_exam_attempt WHERE id=$1 AND generation_id=$2 AND participant_id=$3',
+    [id, context.generation.id, context.participant.id]);
+  if (!target) throw new CertificationError(404, 'No se encontró el intento.');
+  const row = await getLatest(client, context.generation.id, context.participant.id, target.exam_id);
   if (!row || row.id !== id || row.actor !== user.uid) throw new CertificationError(404, 'No se encontró el intento.');
-  const version = (await getVersion(client, row.campaign, row.version))!;
+  const version = (await getVersion(client, row.campaign, row.version, row.exam_id))!;
   const expired = await expireIfNecessary(client, context, row, version);
   if (expired.submitted_at) return attemptView(expired, version);
   const errors = answerErrors(version.content.questions, answers, submit);
@@ -311,7 +357,7 @@ export const reviewExecutiveExam = async (
   const participant = scope.participants.find((item) => item.id === row.participant_id && item.generationId === row.generation_id);
   if (!generation || !participant) throw new CertificationError(404, 'No se encontró el intento.');
   if (!row.submitted_at || row.status !== 'En revisión') throw new CertificationError(409, 'El intento no está pendiente de revisión.');
-  const version = (await getVersion(client, row.campaign, row.version))!;
+  const version = (await getVersion(client, row.campaign, row.version, row.exam_id))!;
   const scores = { ...row.scores };
   const review = version.content.questions.filter((question) => scores[question.id] === null);
   if (Object.keys(grades).length !== review.length || review.some((question) =>
@@ -319,14 +365,16 @@ export const reviewExecutiveExam = async (
     throw new CertificationError(422, 'Registra un puntaje válido para cada pregunta pendiente.');
   }
   for (const question of review) scores[question.id] = grades[question.id];
-  const result = summarizeExamScores(scores, version.content.settings.passingScore!);
+  const result = summarizeExamScores(scores, 16);
   const saved = await client.query<ExamAttempt>(`
     UPDATE tigre_rh.cert_exam_attempt SET scores = $2, total = $3, status = $4 WHERE id = $1 RETURNING *
   `, [id, JSON.stringify(scores), result.total, result.status]);
-  if ((await getLatest(client, row.generation_id, row.participant_id))?.id === id) {
+  if ((await getLatest(client, row.generation_id, row.participant_id, row.exam_id))?.id === id) {
+    if (result.total !== null) await recordExamGrade(client, user.uid, row.generation_id, row.participant_id, row.exam_id,
+      { score: result.total, attemptId: row.id, dni: row.verified_dni ?? participant.dni });
     await recordCertificationActivity(client, {
       generation, participant, kind: 'exam',
-      summary: { score: result.total, total: result.total, status: result.status, completedAt: asDate(row.submitted_at), version: row.version, attempt: row.number, maximum: 20 },
+      summary: { examId: row.exam_id, title: version.content.title || examLabel(row.exam_id), score: result.total, total: result.total, status: result.status, completedAt: asDate(row.submitted_at), version: row.version, attempt: row.number, maximum: 20 },
     });
   }
   await recordCertificationAudit(client, user.uid, 'exam.review', id, { grades, comment });
@@ -334,24 +382,24 @@ export const reviewExecutiveExam = async (
 };
 
 export const allowExecutiveRecovery = async (
-  client: CertificationClient, user: AuthenticatedUser, generationId: string, participantId: string, reason: string,
+  client: CertificationClient, user: AuthenticatedUser, generationId: string, participantId: string, reason: string, examId = 'theory1',
 ) => {
   const scope = await getPanelScope(client, user);
   const generation = scope.generations.find((item) => item.id === generationId);
   const participant = scope.participants.find((item) => item.id === participantId && item.generationId === generationId);
   if (!generation || !participant) throw new CertificationError(404, 'No se encontró la inscripción.');
   await lockEnrollment(client, 'exam', generationId, participantId);
-  const row = await getLatest(client, generationId, participantId);
-  const published = await getVersion(client, generation.campaign);
+  const row = await getLatest(client, generationId, participantId, examId);
+  const published = await getVersion(client, generation.campaign, undefined, examId);
   if (!row?.submitted_at || row.total === null || !published?.content.settings.allowRecovery) {
     throw new CertificationError(409, 'La recuperación requiere un intento calificado y una versión que la permita.');
   }
   const number = row.number + 1;
   const { rowCount } = await client.query(`
-    INSERT INTO tigre_rh.cert_exam_recovery (generation_id, participant_id, number, authorized_by, reason)
-    VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING
-  `, [generationId, participantId, number, user.uid, reason]);
-  if (rowCount) await recordCertificationAudit(client, user.uid, 'exam.recovery', participantId, { generationId, number, reason });
+    INSERT INTO tigre_rh.cert_exam_recovery (generation_id, participant_id, number, authorized_by, reason, exam_id)
+    VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
+  `, [generationId, participantId, number, user.uid, reason, examId]);
+  if (rowCount) await recordCertificationAudit(client, user.uid, 'exam.recovery', participantId, { generationId, examId, number, reason });
   return { number };
 };
 
@@ -458,9 +506,9 @@ export const getAssessmentHistory = async (client: CertificationClient, generati
   const keys = [generationId, participantId];
   const [attempts, conformities, historical] = await Promise.all([
     client.query(`
-      SELECT a.*, v.content FROM tigre_rh.cert_exam_attempt a
+      SELECT a.*, v.content - 'image' AS content FROM tigre_rh.cert_exam_attempt a
       JOIN tigre_rh.cert_exam_version v USING (campaign, version)
-      WHERE a.generation_id = $1 AND a.participant_id = $2 ORDER BY a.number
+      WHERE a.generation_id = $1 AND a.participant_id = $2 ORDER BY a.started_at, a.number
     `, keys),
     client.query(`
       SELECT c.*, d.text, d.topics FROM tigre_rh.cert_conformity c
@@ -482,25 +530,27 @@ export const getAssessmentHistory = async (client: CertificationClient, generati
 };
 
 export const getAssessmentPreview = async (
-  client: CertificationClient, campaign: CertificationCampaign, kind: 'exam' | 'conformity', draft = false,
+  client: CertificationClient, campaign: CertificationCampaign, kind: 'exam' | 'conformity', draft = false, examId = 'theory1',
 ) => {
   if (kind === 'conformity') return getAssessmentDeclaration(client, campaign);
-  const version = draft ? undefined : await getVersion(client, campaign);
-  const content = version?.content ?? (await getBank(client, campaign)).draft;
+  const version = draft ? undefined : await getVersion(client, campaign, undefined, examId);
+  const content = version?.content ?? (await getBank(client, campaign, false, examId)).draft;
   return {
     version: version?.version ?? null,
+    exams: await listExams(client, campaign),
+    details: examDetails(content, examId),
     settings: publicSettings(content.settings),
     blockers: version ? [] : publicationBlockers(content),
     questions: content.questions.map(({ key: _key, reinforcement: _reinforcement, reviewGuide: _reviewGuide, ...question }) => question),
   };
 };
 
-type DueAttempt = { id: string; actor: string; token: string; dni: string };
+type DueAttempt = { exam_id: string; id: string; actor: string; token: string; dni: string };
 
 const finalizeDueExams = async () => {
   const due = await withCertificationTransaction((client) => client.query<DueAttempt>(`
     WITH pending AS (
-      SELECT a.id, a.actor, l.token::text, i.dni
+      SELECT a.exam_id, a.id, a.actor, l.token::text, i.dni
       FROM tigre_rh.cert_exam_attempt a
       JOIN tigre_rh.certification_links l ON l.generation_id = a.generation_id AND l.kind = 'exam' AND l.enabled
       JOIN tigre_rh.certification_identities i ON i.generation_id = a.generation_id AND i.kind = 'executive'
@@ -520,9 +570,9 @@ const finalizeDueExams = async () => {
     try {
       await withCertificationTransaction(async (client) => {
         const context = await requireExecutiveAccess(client, { uid: pending.actor }, pending.token, 'exam', pending.dni);
-        const row = await getLatest(client, context.generation.id, context.participant.id);
+        const row = await getLatest(client, context.generation.id, context.participant.id, pending.exam_id);
         if (row && row.id === pending.id && !row.submitted_at) {
-          const version = (await getVersion(client, row.campaign, row.version))!;
+          const version = (await getVersion(client, row.campaign, row.version, row.exam_id))!;
           await expireIfNecessary(client, context, row, version);
         }
       });

@@ -1,3 +1,5 @@
+import { examResult } from '../../backend/src/services/examTypes';
+import { isDayFiveSurveyEligible } from '../../backend/src/services/trainingSchedule';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
@@ -11,6 +13,25 @@ test('OJT eligibility begins at the final score of 16', () => {
   assert.equal(isEligibleForOjt({ evaluacion_nota: 15.99 }), false);
   assert.equal(isEligibleForOjt({ evaluacion_nota: 16 }), true);
   assert.equal(isEligibleForOjt({ evaluacion_nota: '20' }), true);
+});
+
+test('a failed exam blocks OJT and D5 even with a passing stored average', () => {
+  const person = {
+    id: 'p', training_session_id: 's', resultado_formacion: 'Apto', evaluacion_nota: 17.5,
+    evaluaciones: { theory1: { score: 15 }, theory2: { score: 20 }, practical: { score: null } },
+  };
+  const attendance = [{ participant_id: 'p', training_session_id: 's', dia: 5, estado_asistencia: 'Asistió' }];
+  for (const score of [0, 15, 15.99]) {
+    person.evaluaciones.theory1.score = score;
+    assert.equal(examResult(person).average, null);
+    assert.equal(isEligibleForOjt(person), false);
+    assert.equal(isDayFiveSurveyEligible(person, attendance), false);
+  }
+  person.evaluaciones.theory1.score = 16;
+  assert.equal(examResult(person).average, 18);
+  assert.equal(isEligibleForOjt(person), true);
+  assert.equal(isDayFiveSurveyEligible(person, attendance), true);
+  assert.equal(isEligibleForOjt({ evaluaciones: {}, evaluacion_nota: 20 }), false);
 });
 
 test('automatic surveys preserve their intended identity and anonymity', () => {

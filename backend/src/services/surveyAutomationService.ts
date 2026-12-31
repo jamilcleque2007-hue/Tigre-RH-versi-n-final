@@ -4,10 +4,7 @@ import { hasLegacyCampaignOjt as hasCampaignOjt, isDayFiveSurveyEligible, isHidd
 
 type RecordData = Record<string, any>;
 
-export const OJT_MINIMUM_FINAL_SCORE = 16;
-
-export const isEligibleForOjt = (participant: RecordData) =>
-  Number(participant.evaluacion_nota) >= OJT_MINIMUM_FINAL_SCORE;
+export { minimumExamScore as OJT_MINIMUM_FINAL_SCORE, passedExams as isEligibleForOjt } from './examTypes.js';
 
 const cleanToken = (value: unknown) => String(value || '').trim().replace(/\s+/g, '-').toUpperCase();
 const uniqueText = (values: unknown[]) => [...new Set(values.map((value) => String(value || '').trim()).filter(Boolean))];

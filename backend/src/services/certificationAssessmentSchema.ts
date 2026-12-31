@@ -65,6 +65,28 @@ const migrate = async () => {
         reason text NOT NULL,
         PRIMARY KEY (generation_id, participant_id, number)
       );
+      CREATE TABLE IF NOT EXISTS tigre_rh.cert_exam_item (
+        campaign text NOT NULL REFERENCES tigre_rh.cert_exam_bank(campaign),
+        exam_id text NOT NULL,
+        draft jsonb NOT NULL,
+        revision integer NOT NULL DEFAULT 1,
+        updated_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY(campaign, exam_id)
+      );
+      ALTER TABLE tigre_rh.cert_exam_version ADD COLUMN IF NOT EXISTS exam_id text NOT NULL DEFAULT 'theory1';
+      ALTER TABLE tigre_rh.cert_exam_attempt ADD COLUMN IF NOT EXISTS exam_id text NOT NULL DEFAULT 'theory1';
+      ALTER TABLE tigre_rh.cert_exam_attempt ADD COLUMN IF NOT EXISTS verified_dni text;
+      ALTER TABLE tigre_rh.cert_exam_recovery ADD COLUMN IF NOT EXISTS exam_id text NOT NULL DEFAULT 'theory1';
+      CREATE UNIQUE INDEX IF NOT EXISTS cert_exam_attempt_per_exam
+        ON tigre_rh.cert_exam_attempt(generation_id, participant_id, exam_id, number);
+      ALTER TABLE tigre_rh.cert_exam_attempt DROP CONSTRAINT IF EXISTS cert_exam_attempt_generation_id_participant_id_number_key;
+      DO $$ BEGIN
+        IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='tigre_rh.cert_exam_recovery'::regclass
+                   AND contype='p' AND array_length(conkey,1)=3) THEN
+          ALTER TABLE tigre_rh.cert_exam_recovery DROP CONSTRAINT cert_exam_recovery_pkey,
+            ADD PRIMARY KEY (generation_id,participant_id,exam_id,number);
+        END IF;
+      END $$;
       CREATE TABLE IF NOT EXISTS tigre_rh.cert_declaration_version (
         campaign text NOT NULL REFERENCES tigre_rh.cert_exam_bank(campaign),
         version integer NOT NULL CHECK (version > 0),
@@ -113,6 +135,14 @@ const migrate = async () => {
           randomize: false, showScore: false, allowRecovery: false,
         },
       })]);
+      await client.query(`
+        INSERT INTO tigre_rh.cert_exam_item(campaign,exam_id,draft)
+        SELECT $1, exam_id, $2::jsonb FROM (VALUES ('theory2'), ('practical')) exams(exam_id)
+        ON CONFLICT DO NOTHING
+      `, [campaign.campaign, JSON.stringify({ questions: [], settings: {
+        confirmed: false, passingScore: 16, durationMinutes: null,
+        randomize: false, showScore: false, allowRecovery: false,
+      } })]);
       // The complete declaration is independent of the exam. Keep all existing versions.
       await client.query(`
         INSERT INTO tigre_rh.cert_declaration_version (campaign, version, text, topics, published_by)

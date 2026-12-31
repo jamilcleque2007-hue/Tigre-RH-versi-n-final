@@ -64,6 +64,15 @@ const get = async <T>(path: string): Promise<T> => {
   return data as T;
 };
 
+export const getSessionExams = (sessionId: string) =>
+  get<import('../../backend/src/services/examTypes').ExamOption[]>('/api/operations/sessions/' + encodeURIComponent(sessionId) + '/exams');
+
+export type GradeUpdate = Pick<Participant, 'evaluaciones' | 'evaluacion_nota' | 'observacion_evaluacion'>;
+export const saveExamGrade = (participant: Participant, examId: string, patch: { score?: number | null; observation?: string }) =>
+  save<GradeUpdate>('/api/operations/participants/' + encodeURIComponent(participant.id) + '/evaluation', {
+    generationId: participant.training_session_id, examId, ...patch,
+  });
+
 const remove = async (path: string) => {
   const token = await auth?.currentUser?.getIdToken();
   if (!token) throw new Error('Sesion no disponible.');

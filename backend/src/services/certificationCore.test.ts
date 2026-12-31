@@ -107,12 +107,14 @@ if (!database) {
   const app = express();
   app.use(express.json());
   app.use('/api/certification', certificationRoutes, certificationAssessmentRoutes);
+  const { operationRoutes } = await import('../routes/operationRoutes.js');
+  app.use('/api/operations', operationRoutes);
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server.once('listening', resolve));
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/certification`;
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
   const call = async (path: string, opts: { uid?: string; token?: string; dni?: string; method?: string; body?: unknown; expected?: number } = {}) => {
     const { uid, token, dni, body, method = opts.body === undefined ? 'GET' : 'POST', expected = 200 } = opts;
-    const response = await fetch(base + path, {
+    const response = await fetch(base + (path.startsWith('/operations/') ? '' : '/certification') + path, {
       method,
       headers: {
         ...(uid ? { Authorization: `Bearer ${uid}` } : {}),
@@ -233,6 +235,79 @@ if (!database) {
     assert.equal((await call(`/links/${initial}/conformity`, { uid: admin, body: { enabled: true } })).token, conformity);
     const attempt = (await call('/public/exam/start', { uid: executive, token: initialExam, dni, body: {} })).attempt;
     await call(`/public/exam/attempts/${attempt.id}/submit`, { uid: executive, token: initialExam, dni, body: { answers: { fixture: [0] } } });
+    const access = { uid: executive, token: initialExam, dni };
+    const options = async () => (await call('/public/exam/options', access)) as unknown as { id: string; title: string }[];
+    await call('/public/exam/options', { ...access, dni: '00000000', expected: 403 });
+    const title = fixtureId('Evaluación adicional');
+    const extra = await call(bankPath, { uid: trainer, body: { title } }) as CoreResponse & { id: string };
+    assert.ok(!(await options()).some(item => item.id === extra.id));
+    await call('/public/exam/start?examId=' + extra.id, { ...access, body: {}, expected: 409 });
+    const extraPath = bankPath + '?examId=' + extra.id;
+    const extraDraft = await call(extraPath, { uid: admin, method: 'PUT', body: { revision: 1, draft: {
+      ...fixtureDraft, title, description: 'Material de prueba', link: 'https://example.org/',
+      settings: { ...fixtureDraft.settings, passingScore: 10 },
+    } } });
+    await call(bankPath + '/publish?examId=' + extra.id, { uid: admin, body: { revision: extraDraft.revision } });
+    assert.ok((await options()).some(item => item.id === extra.id && item.title === title));
+    const next = await call('/public/exam/start?examId=' + extra.id, { ...access, body: {} }) as CoreResponse & {
+      details: { description: string }; settings: { passingScore: number };
+    };
+    assert.equal(next.settings.passingScore, 16);
+    assert.equal(next.details.description, 'Material de prueba');
+    assert.equal(next.attempt.number, 1);
+    assert.notEqual(next.attempt.id, attempt.id);
+    assert.equal(next.attempt.questions[0].key, undefined);
+    const submit = '/public/exam/attempts/' + next.attempt.id + '/submit';
+    await call(submit, { ...access, body: { answers: { fixture: [1] } } });
+    await call(submit, { ...access, body: { answers: { fixture: [0] } } });
+    const manual = '/operations/participants/' + sample[0].id + '/evaluation';
+    const grade = { generationId: initial, examId: 'practical', score: 16 };
+    await call(manual, { uid: substitute, method: 'PUT', body: grade, expected: 403 });
+    await call(manual, { uid: admin, method: 'PUT', body: { ...grade, examId: extra.id }, expected: 409 });
+    await call(manual, { uid: trainer, method: 'PUT', body: grade });
+    const { rows: [enrollment] } = await pg.query<{
+      payload: { evaluaciones: Record<string, { score: number }>; evaluacion_nota: number | null };
+    }>(
+      "SELECT payload FROM tigre_rh.current_documents WHERE collection_name='participants' AND document_id=$1", [sample[0].id]);
+    assert.equal(enrollment.payload.evaluaciones.theory1.score, 20);
+    assert.equal(enrollment.payload.evaluaciones[extra.id].score, 0);
+    assert.equal(enrollment.payload.evaluaciones.practical.score, 16);
+    assert.equal(enrollment.payload.evaluacion_nota, null);
+    const personPath = '/operations/participants/' + sample[2].id;
+    const setGrade = async (examId: string, score: number) => {
+      const response = await call(personPath + '/evaluation', {
+        uid: trainer, method: 'PUT', body: { generationId: initial, examId, score },
+      }) as CoreResponse & { evaluacion_nota: number | null };
+      return response.evaluacion_nota;
+    };
+    assert.equal(await setGrade('theory1', 15), null);
+    assert.equal(await setGrade('theory2', 20), null);
+    const approve = { training_session_id: initial, resultado_formacion: 'Apto', evaluacion_nota: 17.5 };
+    await call(personPath, { uid: admin, method: 'PUT', body: approve, expected: 409 });
+    assert.equal(await setGrade('theory1', 16), 18);
+    await call(personPath, { uid: admin, method: 'PUT', body: approve });
+    assert.equal(await setGrade('practical', 15.99), null);
+    await call('/enrollments/' + sample[0].id + '/recovery?examId=' + extra.id,
+      { uid: admin, body: { generationId: initial, reason: 'Prueba de recuperación' } });
+    assert.equal((await call('/public/exam/start?examId=' + extra.id, { ...access, body: {} })).attempt.number, 2);
+    assert.equal((await call('/public/exam/start', { ...access, body: {} })).attempt.id, attempt.id);
+
+    const written = await call(bankPath + '?examId=practical', { uid: admin });
+    const practical = await call(bankPath + '?examId=practical', { uid: admin, method: 'PUT', body: {
+      revision: written.revision, draft: { ...fixtureDraft, questions: [{
+        ...fixtureDraft.questions[0], type: 'text', options: [], key: null, reviewGuide: 'Criterio de prueba',
+      }] },
+    } });
+    await call(bankPath + '/publish?examId=practical', { uid: admin, body: { revision: practical.revision } });
+    const writtenAttempt = (await call('/public/exam/start?examId=practical', { ...access, body: {} })).attempt;
+    await call('/public/exam/attempts/' + writtenAttempt.id + '/submit', { ...access, body: { answers: { fixture: 'Prueba' } } });
+    const practicalScore = async () => (await pg.query<{ score: string }>(
+      "SELECT payload#>>'{evaluaciones,practical,score}' AS score FROM tigre_rh.current_documents WHERE collection_name='participants' AND document_id=$1",
+      [sample[0].id])).rows[0].score;
+    assert.equal(await practicalScore(), '16');
+    await call('/attempts/' + writtenAttempt.id + '/review', { uid: trainer, body: { scores: { fixture: 17 }, comment: 'Revisado' } });
+    assert.equal(await practicalScore(), '17');
+
     const edit = { revision: draft.revision, draft: {
       questions: fixtureDraft.questions.map((item) => ({ ...item, key: [1] })),
       settings: { ...fixtureDraft.settings, passingScore: 12 },

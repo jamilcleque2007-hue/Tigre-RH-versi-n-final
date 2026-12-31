@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from 'react';
 import { ClipboardCheck, Copy, ExternalLink, Eye, Pencil, UserCheck } from 'lucide-react';
+import { examLabel } from '../../../backend/src/services/examTypes';
 import { certificationScore } from '../../../backend/src/services/certificationPolicy';
 import { certificationApi } from './certificationApi';
 import type { CertificationKind, Generation, Participant, Supervisor, Workspace } from './certificationApi';
@@ -64,17 +65,24 @@ function LinkPreview({ group, process }: { group: Generation; process: Certifica
 
 function ApplicantLinkPreview({ group, process }: { group: Generation; process: 'exam' | 'conformity' }) {
   const [draft, setDraft] = useState(false);
+  const [examId, setExamId] = useState('theory1');
   const [content, setContent] = useState<PreviewContent>();
   const [error, setError] = useState('');
   useEffect(() => {
     let active = true;
-    const path = `/links/${encodeURIComponent(group.id)}/${process}/preview${draft ? '?draft=1' : ''}`;
+    setContent(undefined);
+    setError('');
+    const path = `/links/${encodeURIComponent(group.id)}/${process}/preview?examId=${examId}${draft ? '&draft=1' : ''}`;
     certificationApi<PreviewContent>(path).then(value => {
       if (active) setContent(value);
     }).catch((failure: Error) => { if (active) setError(failure.message); });
     return () => { active = false; };
-  }, [group.id, process, draft]);
+  }, [group.id, process, draft, examId]);
   return <>
+    {content?.kind === 'exam' && content.exams && <select className={input} aria-label="Examen de vista previa"
+      value={examId} onChange={event => setExamId(event.target.value)}>
+      {content.exams.map(item => <option key={item.id} value={item.id}>{examLabel(item.id, item.title)}</option>)}
+    </select>}
     {process === 'exam' && (draft || content?.version) && <Action onClick={() => {
       setContent(undefined); setError(''); setDraft(!draft);
     }}>{draft ? 'Ver versión publicada' : 'Ver borrador guardado'}</Action>}

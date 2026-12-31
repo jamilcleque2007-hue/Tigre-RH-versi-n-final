@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Copy, Pencil, Plus, Trash2 } from 'lucide-react';
+import { examLabel, type ExamDetails, type ExamOption } from '../../../backend/src/services/examTypes';
 import { ExecutivePreview } from './CertificationAccess';
 import { certificationApi } from './certificationApi';
 import { Action, Badge, card, Empty, Field, formatTime, input, Modal, Notice } from './CertificationUI';
@@ -13,8 +14,9 @@ export interface Settings {
   confirmed: boolean; passingScore: number | null; durationMinutes: number | null;
   randomize: boolean; showScore: boolean; allowRecovery: boolean;
 }
-interface Draft { questions: Question[]; settings: Settings }
+interface Draft extends ExamDetails { questions: Question[]; settings: Settings }
 interface Bank {
+  exams: ExamOption[];
   draft: Draft; revision: number; versions: { version: number; publishedAt: string }[];
   blockers: string[]; canEdit: boolean; canConfigure: boolean;
 }
@@ -66,8 +68,30 @@ export function QuestionPreview({ question, index }: { question: Omit<Question, 
   </fieldset>;
 }
 
+async function resizeImage(file: File) {
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 10 * 1024 * 1024) {
+    throw new Error('Usa un archivo JPG, PNG o WebP de hasta 10 MB.');
+  }
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  const context = canvas.getContext('2d')!;
+  context.fillStyle = 'white';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  const image = canvas.toDataURL('image/jpeg', 0.85);
+  if (image.length > 1400000) throw new Error('La imagen es demasiado grande. Reduce su resolución.');
+  return image;
+}
+
 export default function CertificationEvaluations({ campaigns, writable, canManage, onChange }: { campaigns: string[]; writable: boolean; canManage: boolean; onChange: () => void }) {
   const [campaign, setCampaign] = useState('');
+  const [selection, setSelection] = useState<{ campaign: string; id: string }>();
+  const [creating, setCreating] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
   const [bank, setBank] = useState<Bank>();
   const [draft, setDraft] = useState<Draft>();
   const [selected, setSelected] = useState(0);
@@ -76,13 +100,18 @@ export default function CertificationEvaluations({ campaigns, writable, canManag
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const activeCampaign = campaigns.includes(campaign) ? campaign : campaigns[0];
-  const panelPath = `/banks/${encodeURIComponent(activeCampaign || '')}`;
+  const examId = selection?.campaign === activeCampaign ? selection.id : 'theory1';
+  const query = '?examId=' + encodeURIComponent(examId);
+  const basePath = `/banks/${encodeURIComponent(activeCampaign || '')}`;
+  const panelPath = basePath + query;
   useEffect(() => {
     if (!activeCampaign) return;
     let active = true;
     setBank(undefined);
     setDraft(undefined);
     setSelected(0);
+    setCreating(false);
+    setNewTitle('');
     setMessage('');
     setError('');
     certificationApi<Bank>(panelPath).then((result) => {
@@ -114,14 +143,36 @@ export default function CertificationEvaluations({ campaigns, writable, canManag
   const patchSettings = (changes: Partial<Settings>) => setDraft((current) => current && ({
     ...current, settings: { ...current.settings, ...changes },
   }));
+  const addExam = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const { id } = await certificationApi<{ id: string }>(basePath, { title: newTitle.trim() });
+      setSelection({ campaign: activeCampaign, id });
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'No se pudo crear el examen.');
+    } finally { setBusy(false); }
+  };
+  const attach = async (file: File) => {
+    setBusy(true);
+    setError('');
+    try {
+      const image = await resizeImage(file);
+      setDraft(current => current && ({ ...current, image }));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'No se pudo leer la imagen.');
+    } finally { setBusy(false); }
+  };
   const save = async (publish: boolean) => {
     if (!bank || !draft) return;
+    if (draft.link && !/^https?:\/\/\S+$/i.test(draft.link)) return setError('Ingresa un enlace http o https válido.');
+    if (draft.title !== undefined && !draft.title.trim()) return setError('Escribe el título del examen.');
     setBusy(true);
     setError('');
     setMessage('');
     try {
       if (publish) {
-        await certificationApi(panelPath + '/publish', { revision: bank.revision });
+        await certificationApi(basePath + '/publish' + query, { revision: bank.revision });
       }
       const result = publish ? await certificationApi<Bank>(panelPath)
         : await certificationApi<Bank>(panelPath, { revision: bank.revision, draft }, 'PUT');
@@ -145,6 +196,45 @@ export default function CertificationEvaluations({ campaigns, writable, canManag
     <Notice message={error} error />
     <Notice message={message} />
     {!bank || !draft ? (error ? null : <p role="status" className="text-sm text-slate-600">Cargando evaluación…</p>) : <>
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label="Examen" className="min-w-52 flex-1">
+          <select className={input} value={examId} disabled={busy} onChange={event => {
+            if (!dirty || window.confirm('¿Cambiar de examen y descartar la edición sin guardar?')) {
+              setSelection({ campaign: activeCampaign, id: event.target.value });
+            }
+          }}>
+            {bank.exams.map(item => <option key={item.id} value={item.id}>{examLabel(item.id, item.title)}</option>)}
+          </select>
+        </Field>
+        {canEdit && <Action disabled={busy || dirty} title={dirty ? 'Guarda el borrador primero' : undefined} onClick={() => setCreating(!creating)}>
+          <Plus size={16} />Agregar examen
+        </Action>}
+      </div>
+      {creating && canEdit && <div className="flex flex-wrap items-end gap-2 rounded-xl bg-slate-50 p-3">
+        <Field className="flex-1" label="Título del nuevo examen"><input className={input} maxLength={160} value={newTitle} onChange={e => setNewTitle(e.target.value)} /></Field>
+        <Action primary disabled={busy || dirty || !newTitle.trim()} onClick={() => void addExam()}>Crear examen</Action>
+        <Action disabled={busy} onClick={() => setCreating(false)}>Cancelar</Action>
+      </div>}
+      <fieldset disabled={!canEdit || busy} className="grid gap-3 rounded-xl border border-slate-200 p-3 sm:grid-cols-2">
+        <legend className="px-1 text-sm font-bold">Presentación del examen</legend>
+        <Field label="Título"><input className={input} maxLength={160} value={draft.title ?? examLabel(examId)}
+          onChange={e => setDraft({ ...draft, title: e.target.value })} /></Field>
+        <Field label="Enlace adjunto"><input className={input} type="url" maxLength={2048} placeholder="https://" value={draft.link ?? ''}
+          onChange={e => setDraft({ ...draft, link: e.target.value.trim() })} /></Field>
+        <Field label="Descripción" className="sm:col-span-2"><textarea className={input} maxLength={3000} rows={2} value={draft.description ?? ''}
+          onChange={e => setDraft({ ...draft, description: e.target.value })} /></Field>
+        {canEdit && <Field label="Imagen del examen (JPG, PNG o WebP, hasta 10 MB)">
+          <input className={input} type="file" accept="image/jpeg,image/png,image/webp" onChange={e => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) void attach(file);
+          }} />
+        </Field>}
+        {draft.image && <div className="flex items-center gap-2">
+          <img className="max-h-24 max-w-40 rounded-lg object-contain" src={draft.image} alt="Imagen del examen" />
+          {canEdit && <Action onClick={() => setDraft({ ...draft, image: '' })}>Quitar imagen</Action>}
+        </div>}
+      </fieldset>
       <div className="flex flex-wrap items-center gap-2">
         <Badge color="amber">Borrador</Badge>
         <span className="text-sm">{draft.questions.length} preguntas · {draft.questions.reduce((sum, q) => sum + q.points, 0)} de 20 puntos</span>
@@ -197,7 +287,7 @@ export default function CertificationEvaluations({ campaigns, writable, canManag
       {canConfigure && <fieldset disabled={busy} className="space-y-3 rounded-xl border border-slate-200 p-3">
         <legend className="px-1 text-sm font-bold">Configuración del examen</legend>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Puntaje mínimo de aprobación sobre 20"><input className={input} type="number" min="0" max="20" step="0.01" value={draft.settings.passingScore ?? ''} onChange={(event) => patchSettings({ passingScore: event.target.value === '' ? null : Number(event.target.value) })} /></Field>
+          <Field label="Puntaje mínimo de aprobación sobre 20"><input className={input} readOnly value={16} /></Field>
           <Field label="Duración en minutos, opcional"><input className={input} type="number" min="1" value={draft.settings.durationMinutes ?? ''} onChange={(event) => patchSettings({ durationMinutes: event.target.value === '' ? null : Number(event.target.value) })} /></Field>
         </div>
         <div className="flex flex-wrap gap-4">
@@ -216,7 +306,7 @@ export default function CertificationEvaluations({ campaigns, writable, canManag
       </div>
       {preview && <Modal title={`Vista previa · ${activeCampaign}`} onClose={() => setPreview(false)}>
         {canManage
-          ? <ExecutivePreview campaign={activeCampaign} content={{ kind: 'exam', version: null, questions: draft.questions, settings: draft.settings }} />
+          ? <ExecutivePreview campaign={activeCampaign} content={{ kind: 'exam', details: { ...draft, title: draft.title || examLabel(examId) }, version: null, questions: draft.questions, settings: draft.settings }} />
           : draft.questions.map((q, index) => <Fragment key={q.id}><QuestionPreview question={q} index={index} /></Fragment>)}
       </Modal>}
     </>}

@@ -2,11 +2,12 @@ import { Router, type Response } from 'express';
 import { z } from 'zod';
 import { requireAuth, requireRole, requireWritableModule, type AuthenticatedRequest } from '../utils/authMiddleware.js';
 import {
-  CertificationError, getPanelScope, requireCertificationPanel, withCertificationTransaction, type CertificationClient, type CertificationCampaign,
+  CertificationError, requireExecutiveAccess, getPanelScope, requireCertificationPanel, withCertificationTransaction, type CertificationClient, type CertificationCampaign,
 } from '../services/certificationStore.js';
-import { assessmentDraft, conformitySchema, examAnswersSchema } from '../services/certificationAssessmentPolicy.js';
+import { listExams } from '../services/certificationExamCatalog.js';
+import { assessmentDraft, examIdSchema, conformitySchema, examAnswersSchema } from '../services/certificationAssessmentPolicy.js';
 import {
-  allowExecutiveRecovery, ensureCertificationAssessmentSchema, getAssessmentBank, getAssessmentDeclaration,
+  allowExecutiveRecovery, createExam, ensureCertificationAssessmentSchema, getAssessmentBank, getAssessmentDeclaration,
   getExecutiveConformity, getExecutiveExam, publishAssessmentBank, publishAssessmentDeclaration,
   reviewExecutiveExam, saveAssessmentBank, saveExecutiveConformity, saveExecutiveExam,
 } from '../services/certificationAssessments.js';
@@ -29,6 +30,7 @@ const manualReview = z.object({
 const recovery = z.object({ generationId: z.string().min(1).max(150), reason: z.string().trim().min(1).max(1000) });
 const declaration = z.object({ text: z.string().trim().min(10).max(8000) });
 
+const examParam = (req: AuthenticatedRequest) => examIdSchema.default('theory1').parse(req.query.examId);
 const campaign = (req: AuthenticatedRequest): CertificationCampaign => campaignParam.parse(req.params.campaign);
 const route = (action: (client: CertificationClient, req: AuthenticatedRequest) => Promise<unknown>) =>
   async (req: AuthenticatedRequest, res: Response) => {
@@ -47,13 +49,16 @@ const route = (action: (client: CertificationClient, req: AuthenticatedRequest) 
     }
   };
 
-router.get('/banks/:campaign', requireAuth, route((client, req) => getAssessmentBank(client, req.user!, campaign(req))));
+router.post('/banks/:campaign', requireAuth, write, route((client, req) =>
+  createExam(client, req.user!, campaign(req), z.string().trim().min(1).max(160).parse(req.body?.title)),
+));
+router.get('/banks/:campaign', requireAuth, route((client, req) => getAssessmentBank(client, req.user!, campaign(req), examParam(req))));
 router.put('/banks/:campaign', requireAuth, write, route((client, req) => {
   const data = bankEdit.parse(req.body);
-  return saveAssessmentBank(client, req.user!, campaign(req), data.draft, data.revision);
+  return saveAssessmentBank(client, req.user!, campaign(req), data.draft, data.revision, examParam(req));
 }));
 router.post('/banks/:campaign/publish', requireAuth, administrator, write, route((client, req) =>
-  publishAssessmentBank(client, req.user!, campaign(req), publish.parse(req.body).revision),
+  publishAssessmentBank(client, req.user!, campaign(req), publish.parse(req.body).revision, examParam(req)),
 ));
 
 router.get('/declaration/:campaign', requireAuth, read, route(async (client, req) => {
@@ -77,7 +82,7 @@ router.post('/attempts/:id/review', requireAuth, write, route((client, req) => {
 }));
 router.post('/enrollments/:id/recovery', requireAuth, administrator, write, route((client, req) => {
   const data = recovery.parse(req.body);
-  return allowExecutiveRecovery(client, req.user!, data.generationId, z.string().min(1).max(150).parse(req.params.id), data.reason);
+  return allowExecutiveRecovery(client, req.user!, data.generationId, z.string().min(1).max(150).parse(req.params.id), data.reason, examParam(req));
 }));
 router.post('/historical/preview', requireAuth, administrator, route((client, req) =>
   inspectHistoricalForms(client, historicalImportSchema.parse(req.body), req.user!, false),
@@ -86,11 +91,16 @@ router.post('/historical/import', requireAuth, administrator, write, route((clie
   inspectHistoricalForms(client, historicalImportSchema.parse(req.body), req.user!, true),
 ));
 
+router.get('/public/exam/options', requireAuth, route(async (client, req) => {
+  const { generation } = await requireExecutiveAccess(client, req.user!, req.get('X-Certification-Token') ?? '', 'exam',
+    req.get('X-Certification-DNI') ?? '');
+  return listExams(client, generation.campaign, true);
+}));
 router.get('/public/exam', requireAuth, route((client, req) =>
-  getExecutiveExam(client, req.user!, req.get('X-Certification-Token') ?? '', req.get('X-Certification-DNI') ?? ''),
+  getExecutiveExam(client, req.user!, req.get('X-Certification-Token') ?? '', req.get('X-Certification-DNI') ?? '', false, examParam(req)),
 ));
 router.post('/public/exam/start', requireAuth, route((client, req) =>
-  getExecutiveExam(client, req.user!, req.get('X-Certification-Token') ?? '', req.get('X-Certification-DNI') ?? '', true),
+  getExecutiveExam(client, req.user!, req.get('X-Certification-Token') ?? '', req.get('X-Certification-DNI') ?? '', true, examParam(req)),
 ));
 router.put('/public/exam/attempts/:id/draft', requireAuth, route((client, req) =>
   saveExecutiveExam(client, req.user!, req.get('X-Certification-Token') ?? '', req.get('X-Certification-DNI') ?? '',

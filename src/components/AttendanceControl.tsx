@@ -41,7 +41,9 @@ import { getBusinessDayDate, getTrainingDaysCount } from '../utils/trainingDays'
 import { hasCampaignOjt } from '../../backend/src/services/trainingSchedule';
 import { isAttendanceWindowOpen } from '../utils/time';
 import { getSessionTrainerNames, isSessionInitialTrainer, isSessionOjtTrainer } from '../utils/trainingAssignments';
-import { getParticipantCvUrlRemote, uploadParticipantCvRemote, getAttendanceEvidenceRemote } from '../services/operationService';
+import { examResult, passedExams, standardExams, type ExamOption } from '../../backend/src/services/examTypes';
+import AttendanceGrade, { useGradeDrafts } from './AttendanceGrade';
+import { getSessionExams, type GradeUpdate, getParticipantCvUrlRemote, uploadParticipantCvRemote, getAttendanceEvidenceRemote } from '../services/operationService';
 import * as XLSX from 'xlsx';
 
 interface AttendanceControlProps {
@@ -68,6 +70,7 @@ interface AttendanceControlProps {
     evidencia_imagen?: string,
   ) => Promise<void>;
   onRequestReopen: (newRequest: Omit<AttendanceReopenRequest, 'id' | 'formador_id' | 'formador_nombre' | 'estado' | 'fecha_solicitud'>) => Promise<void>;
+  onGradeSaved: (id: string, patch: GradeUpdate) => void;
   onUpdateParticipantOutcome?: (
     pId: string,
     outcome: 'Marcar' | 'Apto' | 'No apto',
@@ -142,6 +145,7 @@ export default function AttendanceControl({
   onBulkAttendance: _onBulkAttendance,
   onSaveAttendanceShift,
   onRequestReopen,
+  onGradeSaved,
   onUpdateParticipantOutcome,
   onUpdateParticipantDetails,
   onDeleteParticipant,
@@ -156,6 +160,8 @@ export default function AttendanceControl({
   const [saveError, setSaveError] = useState('');
   const [savedShift, setSavedShift] = useState('');
   const draftCount = Object.keys(drafts).length;
+  const gradeDrafts = useGradeDrafts(onGradeSaved);
+  const pendingGrades = gradeDrafts.pending.length;
   useEffect(() => {
     try {
       if (draftCount) sessionStorage.setItem(draftKey, JSON.stringify(drafts));
@@ -163,11 +169,11 @@ export default function AttendanceControl({
     } catch { setSaveError('No se pudo conservar el borrador local. Guarda el turno antes de salir.'); }
   }, [drafts, draftKey, draftCount]);
   useEffect(() => {
-    if (!draftCount) return;
+    if (!draftCount && !pendingGrades) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [draftCount]);
+  }, [draftCount, pendingGrades]);
   const onSaveAttendance = async (record: Omit<AttendanceRecord, 'id' | 'fecha_registro'>) => {
     const id = attendanceShiftId(session.id, record.participant_id, record.dia, selectedShift);
     setDrafts((current) => ({ ...current, [id]: {
@@ -209,6 +215,20 @@ export default function AttendanceControl({
   }, [attendance, drafts, session.id, selectedShift]);
   const hasOjt = hasCampaignOjt(session.campaña);
   const showEvaluation = phase === 'initial' || !hasOjt;
+  const [exams, setExams] = useState<ExamOption[]>(standardExams);
+  const [examError, setExamError] = useState('');
+  useEffect(() => {
+    if (!showEvaluation) return;
+    let current = true;
+    setExams(standardExams);
+    setExamError('');
+    getSessionExams(session.id).then(options => {
+      if (current && options.length) setExams(options);
+    }).catch(() => {
+      if (current) setExamError('No se pudieron cargar los exámenes adicionales. Actualiza la asistencia.');
+    });
+    return () => { current = false; };
+  }, [session.id, showEvaluation]);
   const showOutcome = phase === 'ojt' || !hasOjt;
   const trainingDays = useMemo(() => phase === 'ojt' && hasOjt
     ? [6, 7, 8, 9, 10] : [1, 2, 3, 4, 5], [hasOjt, phase]);
@@ -337,11 +357,12 @@ export default function AttendanceControl({
     setOutcomeParticipant(null);
   };
 
+  const canGrade = phase !== 'ojt' && !currentUser.module_view_only?.includes('formacion:asistencia') && (isAdmin || isInitialTrainer);
   const canEditEvaluation = (part: Participant) => {
     const rowAttendance = trainingDays.map(day => attendanceMap[`${part.id}_${day}`]);
     const hasDropout = part.estado_final === 'Desistió' || rowAttendance.some(a => isDropoutStatus(a?.estado_asistencia));
     const hasAnyPresent = rowAttendance.some(a => isPresentStatus(a?.estado_asistencia));
-    return phase !== 'ojt' && !currentUser.module_view_only?.includes('formacion:asistencia') && !hasDropout && hasAnyPresent && (isAdmin || isInitialTrainer);
+    return canGrade && !hasDropout && hasAnyPresent;
   };
 
   const canEditOutcome = (part: Participant) => {
@@ -350,46 +371,6 @@ export default function AttendanceControl({
     const hasDropout = part.estado_final === 'Desistió' || rowAttendance.some(a => isDropoutStatus(a?.estado_asistencia));
     const hasAnyPresent = rowAttendance.some(a => isPresentStatus(a?.estado_asistencia));
     return !currentUser.module_view_only?.includes('formacion:asistencia') && !hasDropout && hasAnyPresent && (isAdmin || (session.training_model === 'split_ojt' && phase === 'initial' ? isInitialTrainer : isOjtTrainer));
-  };
-
-  const saveEvaluation = (part: Participant, rawScore: string, observation: string) => {
-    if (!onUpdateParticipantOutcome || !canEditEvaluation(part)) return;
-    const trimmedScore = rawScore.trim();
-    const cleanObservation = observation.trim();
-
-    if (!trimmedScore) {
-      onUpdateParticipantOutcome(
-        part.id,
-        part.resultado_formacion || 'Marcar',
-        part.comentario_aptitud || '',
-        part.motivo_no_apt || '',
-        undefined,
-        cleanObservation,
-      );
-      return;
-    }
-
-    const score = Number(trimmedScore);
-    if (!Number.isFinite(score) || score < 0 || score > 20) {
-      alert('La nota de evaluación debe estar entre 0 y 20.');
-      return;
-    }
-
-    const roundedScore = Number(score.toFixed(2));
-    const isApproved = roundedScore >= 16;
-    const defaultObservation = isApproved
-      ? `Evaluación aprobada con nota ${roundedScore}.`
-      : `Evaluación desaprobada con nota ${roundedScore}.`;
-    const finalObservation = cleanObservation || defaultObservation;
-
-    onUpdateParticipantOutcome(
-      part.id,
-      part.resultado_formacion || 'Marcar',
-      part.comentario_aptitud || '',
-      part.motivo_no_apt || '',
-      roundedScore,
-      finalObservation,
-    );
   };
 
   const openParticipantEditor = (part: Participant) => {
@@ -586,7 +567,7 @@ export default function AttendanceControl({
         const hasInitialDropout = attendance.some((record) =>
           record.participant_id === p.id && record.dia >= 1 && record.dia <= 5 &&
           isDropoutStatus(record.estado_asistencia));
-        if (!hasOjtAttendance || Number(p.evaluacion_nota) < 16 ||
+        if (!hasOjtAttendance || !passedExams(p) ||
           isDropoutStatus(p.estado_final) || hasInitialDropout) return false;
       }
 
@@ -968,7 +949,11 @@ export default function AttendanceControl({
         Campania: session.campaña,
         Generacion: session.generation_code || session.nombre_generacion,
         Formador: getSessionTrainerNames(session).join(', '),
-        Evaluacion: part.evaluacion_nota ?? '',
+        Evaluacion: part.evaluaciones ? examResult(part).average ?? '' : part.evaluacion_nota ?? '',
+        ...Object.fromEntries(exams.map((exam, index) => [
+          'Evaluación ' + (index + 1) + ' · ' + exam.title,
+          part.evaluaciones?.[exam.id]?.score ?? (!part.evaluaciones && exam.id === 'theory1' ? part.evaluacion_nota : '') ?? '',
+        ])),
         'Resultado formacion': part.resultado_formacion || '',
         'Estado final': part.estado_final,
         Observacion: part.observacion || part.observacion_general || '',
@@ -988,7 +973,8 @@ export default function AttendanceControl({
       {/* Top Navigation Row */}
       <div className="flex justify-between items-center glass-card p-4 rounded-xl">
         <button
-          onClick={() => { if (!draftCount || window.confirm('Hay marcas sin guardar. ¿Salir y descartarlas?')) onGoBack(); }}
+          disabled={gradeDrafts.busy}
+          onClick={() => { if ((!draftCount && !pendingGrades) || window.confirm('Hay cambios sin guardar. ¿Salir de Asistencia?')) onGoBack(); }}
           className="text-slate-600 hover:text-slate-800 font-semibold text-sm flex items-center gap-1 cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
@@ -1010,6 +996,7 @@ export default function AttendanceControl({
           </span>
           <span className="bg-slate-100/70 text-slate-700 font-bold text-xs px-2.5 py-1 rounded-full border border-slate-200">
             {session.nombre_generacion}
+          {showEvaluation && examError && <span role="alert" className="block text-xs text-rose-600">{examError}</span>}
           </span>
         </div>
       </div>
@@ -1219,8 +1206,8 @@ export default function AttendanceControl({
             </div>
 
             {/* Controls Bar: Search, Filters toggle, Sync */}
-            <div className="flex items-center gap-2 w-full lg:w-auto">
-              <div className="relative flex-1 lg:w-64">
+            <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+              <div className="relative min-w-44 flex-1 lg:w-52">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-3.5 h-3.5" />
                 <input
                   type="text"
@@ -1249,14 +1236,27 @@ export default function AttendanceControl({
                   aria-pressed={selectedShift === turno} onClick={() => { setSelectedShift(turno); setSelectedParticipants([]); setShowSaveFeedback(false); }}
                   className={`px-3 py-2 rounded-lg text-xs font-bold border ${selectedShift === turno ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600'}`}>{turno}</button>)}
               </div>
+              <div className="flex flex-wrap items-center gap-2">
               <button type="button" onClick={() => void saveShift(selectedShift)}
                 disabled={isTimeLocked || isSavingAttendance}
                 className="bg-emerald-600 text-white flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold disabled:opacity-50">
                 <Save className="w-4 h-4" />{isSavingAttendance ? 'Guardando...' : `Guardar turno ${selectedShift}`}
               </button>
+              {showEvaluation && canGrade && <button type="button"
+                onClick={() => void gradeDrafts.save(participants.filter(person => person.training_session_id === session.id), exams, canEditEvaluation)}
+                disabled={!pendingGrades || gradeDrafts.busy}
+                className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">
+                <Save className="h-4 w-4" />{gradeDrafts.busy ? 'Guardando notas…' : 'Guardar nota de examen'}
+              </button>}
+              </div>
             </div>
           </div>
 
+          {pendingGrades > 0 && <p role="status" className="text-xs font-semibold text-amber-700">
+            {pendingGrades === 1 ? '1 nota pendiente de guardar' : pendingGrades + ' notas pendientes de guardar'}
+          </p>}
+          {gradeDrafts.error && <p role="alert" className="text-xs font-semibold text-rose-700">{gradeDrafts.error}</p>}
+          {gradeDrafts.message && <p role="status" className="text-xs font-semibold text-emerald-700">{gradeDrafts.message}</p>}
           {draftCount > 0 && <p role="status" className="text-xs font-semibold text-amber-700">{draftCount} marcas pendientes de guardar</p>}
           {saveError && <p role="alert" className="text-xs font-semibold text-rose-700">{saveError}</p>}
           {showSaveFeedback && <p role="status" className="text-xs font-semibold text-emerald-700">Turno {savedShift} guardado en el sistema.</p>}
@@ -1436,6 +1436,7 @@ export default function AttendanceControl({
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredParts.map((part) => {
+                  const canAdvance = passedExams(part);
                   const isSelected = selectedParticipants.includes(part.id);
 
                   const rowAttendance = trainingDays.map(d => attendanceMap[`${part.id}_${d}`]);
@@ -1607,47 +1608,7 @@ export default function AttendanceControl({
 
                       {/* Evaluation score cell */}
                       {showEvaluation && <td className="p-2 text-center bg-slate-50/60 min-w-[190px]">
-                        {(() => {
-                          const editable = canEditEvaluation(part);
-                          const currentScore = part.evaluacion_nota ?? '';
-                          const currentObservation = part.observacion_evaluacion || '';
-                          const scoreNumber = typeof currentScore === 'number' ? currentScore : Number(currentScore);
-                          const scored = currentScore !== '' && Number.isFinite(scoreNumber);
-                          const approved = scored && scoreNumber >= 16;
-                          return (
-                            <div className="flex flex-col items-center gap-1.5">
-                              <input
-                                type="number"
-                                min="0"
-                                max="20"
-                                step="0.01"
-                                defaultValue={currentScore}
-                                disabled={!editable}
-                                onBlur={(event) => saveEvaluation(part, event.currentTarget.value, part.observacion_evaluacion || '')}
-                                className={`w-20 text-center text-xs font-black rounded-lg border px-2 py-1 outline-hidden ${
-                                  !editable ? 'bg-slate-100 text-slate-400 border-slate-200' :
-                                  approved ? 'bg-emerald-50 text-emerald-700 border-emerald-200 focus:ring-1 focus:ring-emerald-500' :
-                                  scored ? 'bg-rose-50 text-rose-700 border-rose-200 focus:ring-1 focus:ring-rose-500' :
-                                  'bg-white text-slate-700 border-slate-200 focus:ring-1 focus:ring-indigo-500'
-                                }`}
-                                placeholder="0-20"
-                              />
-                              <textarea
-                                defaultValue={currentObservation}
-                                disabled={!editable}
-                                rows={2}
-                                onBlur={(event) => saveEvaluation(part, String(part.evaluacion_nota ?? ''), event.currentTarget.value)}
-                                className="w-36 resize-none rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] text-slate-600 outline-hidden focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-100 disabled:text-slate-400"
-                                placeholder="Observación"
-                              />
-                              {scored && (
-                                <span className={`text-[9px] font-black uppercase ${approved ? 'text-emerald-600' : 'text-rose-600'}`}>
-                                  {approved ? 'Aprobado' : 'Desaprobado'}
-                                </span>
-                              )}
-                            </div>
-                          );
-                        })()}
+                        <AttendanceGrade participant={part} exams={exams} editable={canEditEvaluation(part)} drafts={gradeDrafts} />
                         {!showOutcome && <div className="flex flex-col items-center gap-1">
                           {canEditOutcome(part) ? <select
                             value={part.resultado_formacion || 'Marcar'}
@@ -1657,7 +1618,7 @@ export default function AttendanceControl({
                               part.resultado_formacion === 'No apto' ? 'bg-rose-50 border-rose-200 text-rose-700' :
                               'bg-white border-slate-200 text-slate-500'
                             }`}>
-                            <option value="Marcar">Marcar</option><option value="Apto">Apto</option><option value="No apto">No apto</option>
+                            <option value="Marcar">Marcar</option><option value="Apto" disabled={!canAdvance}>Apto</option><option value="No apto">No apto</option>
                           </select> : <span className={`inline-flex items-center justify-center font-bold px-2 py-0.5 rounded-full text-[10px] ${
                             part.resultado_formacion === 'Apto' ? 'bg-emerald-100 text-emerald-800' :
                             part.resultado_formacion === 'No apto' ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-600'
@@ -1665,7 +1626,7 @@ export default function AttendanceControl({
                           <span className="text-[9px] text-slate-400 max-w-[120px] truncate block italic" title={part.comentario_aptitud || part.motivo_no_apt}>
                             {part.resultado_formacion === 'Apto' ? part.comentario_aptitud : part.motivo_no_apt}
                           </span>
-                          {session.training_model !== 'split_ojt' && canEditOutcome(part) && part.resultado_formacion !== 'Apto' &&
+                          {canAdvance && session.training_model !== 'split_ojt' && canEditOutcome(part) && part.resultado_formacion !== 'Apto' &&
                             <button onClick={() => handleEarlyAlta(part)} className="mt-1 inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[9px] font-black uppercase text-emerald-700 hover:bg-emerald-100 cursor-pointer">
                               <ShieldCheck className="w-3 h-3" />Alta anticipada
                             </button>}
@@ -1695,7 +1656,7 @@ export default function AttendanceControl({
                                   }`}
                                 >
                                   <option value="Marcar">Marcar</option>
-                                  <option value="Apto">Apto</option>
+                                  <option value="Apto" disabled={!canAdvance}>Apto</option>
                                   <option value="No apto">No apto</option>
                                 </select>
                                 {outcome === 'Apto' && outcomeComment && (
@@ -1708,7 +1669,7 @@ export default function AttendanceControl({
                                     {outcomeReason}
                                   </span>
                                 )}
-                                {session.training_model !== 'split_ojt' && outcome !== 'Apto' && (
+                                {canAdvance && session.training_model !== 'split_ojt' && outcome !== 'Apto' && (
                                   <button
                                     onClick={() => handleEarlyAlta(part)}
                                     className="mt-1 inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[9px] font-black uppercase text-emerald-700 hover:bg-emerald-100 cursor-pointer"

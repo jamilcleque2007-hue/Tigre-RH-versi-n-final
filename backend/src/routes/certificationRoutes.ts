@@ -1,6 +1,7 @@
 import { Router, type Response } from 'express';
 import { z } from 'zod';
 import { requireAuth, type AuthenticatedRequest } from '../utils/authMiddleware.js';
+import { examIdSchema } from '../services/certificationAssessmentPolicy.js';
 import { getAssessmentPreview } from '../services/certificationAssessments.js';
 import {
   bindCertificationIdentity, certificationParticipantHistory, certificationWorkspace, changeCertificationLink,
@@ -59,7 +60,7 @@ router.get('/links/:generationId/:kind/preview', requireAuth, handle(async (clie
   if (draft && req.user!.rol !== 'Administrador') throw new CertificationError(403, 'Vista previa de borrador reservada al administrador.');
   const preview = process === 'certification'
     ? { criteria: certificationRubric }
-    : await getAssessmentPreview(client, generation.campaign, process, draft);
+    : await getAssessmentPreview(client, generation.campaign, process, draft, examIdSchema.default('theory1').parse(req.query.examId));
   return { generation: sessionGeneration(generation), kind: process, ...preview };
 }));
 

@@ -139,7 +139,7 @@ router.get('/:token', async (req, res: Response) => {
   const participantDoc = ojtParticipant?.participantDoc || (publicSurvey.survey_type === 'ojt' ? null : await findParticipantForInitial(String(survey.training_session_id || ''), dni.data));
   if (!participantDoc) return void res.status(404).json({ message: 'No se encontro tu registro en esta capacitación. Verifica tu DNI.' });
   const participant = { id: participantDoc.id, ...participantDoc.data() } as Record<string, unknown>;
-  if (publicSurvey.survey_type === 'ojt' && publicSurvey.ojt_module_id && !isEligibleForOjt(participant)) return void res.status(403).json({ message: 'Debes contar con nota final mayor o igual a 16 para acceder al acompañamiento OJT.' });
+  if (publicSurvey.survey_type === 'ojt' && publicSurvey.ojt_module_id && !isEligibleForOjt(participant)) return void res.status(403).json({ message: 'Necesitas al menos 16 en cada examen calificado para acceder al acompañamiento OJT.' });
   const existing = await adminDb.collection('responses').where('training_survey_id', '==', survey.id).get();
   if (existing.docs.some((doc) => String(doc.data().participant_id || '') === participantDoc.id || normalizeDocument(doc.data().dni) === normalizeDocument(dni.data))) return void res.status(409).json({ message: 'Ya registraste esta encuesta de satisfacción.' });
   const attendance = publicSurvey.survey_type === 'inicial' ? (await adminDb.collection('attendance').where('participant_id', '==', participantDoc.id).get()).docs.map((doc) => ({ id: doc.id, ...doc.data() })) : [];
@@ -173,7 +173,7 @@ router.post('/:token/responses', async (req, res: Response) => {
   const ojtParticipant = publicSurvey.survey_type === 'ojt' ? await findParticipantForOjt(survey, payload.data.dni) : null;
   const participantDoc = ojtParticipant?.participantDoc || (publicSurvey.survey_type === 'ojt' ? null : await findParticipantForInitial(String(survey.training_session_id || ''), payload.data.dni));
   if (!participantDoc) return void res.status(404).json({ message: 'No se encontro el participante.' });
-  if (publicSurvey.survey_type === 'ojt' && !isEligibleForOjt(participantDoc.data())) return void res.status(403).json({ message: 'Debes contar con nota final mayor o igual a 16 para acceder al acompañamiento OJT.' });
+  if (publicSurvey.survey_type === 'ojt' && !isEligibleForOjt(participantDoc.data())) return void res.status(403).json({ message: 'Necesitas al menos 16 en cada examen calificado para acceder al acompañamiento OJT.' });
   if (publicSurvey.survey_type === 'inicial') {
     const attendance = await adminDb.collection('attendance').where('participant_id', '==', participantDoc.id).get();
     if (!attendance.docs.some((doc) => Number(doc.data().dia) === 5)) return void res.status(403).json({ message: 'No existe un registro de asistencia para el Día 5 de capacitación.' });

@@ -25,7 +25,12 @@ export const assessmentSettings = z.object({
   allowRecovery: z.boolean(),
 });
 
+export const examIdSchema = z.string().regex(/^(theory1|theory2|practical|extra-[a-f0-9-]{36})$/);
 export const assessmentDraft = z.object({
+  title: z.string().trim().min(1).max(160).optional(),
+  description: z.string().trim().max(3000).optional(),
+  link: z.union([z.literal(''), z.string().trim().max(2048).url().regex(/^https?:\/\//i)]).optional(),
+  image: z.union([z.literal(''), z.string().max(1400000).regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/)]).optional(),
   questions: z.array(assessmentQuestion).max(100),
   settings: assessmentSettings,
 });

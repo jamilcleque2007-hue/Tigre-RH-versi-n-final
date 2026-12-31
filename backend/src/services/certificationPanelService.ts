@@ -348,7 +348,7 @@ export const exportCertificationWorkspace = async (
           if (!option) return '';
           return question.type === 'grid' ? `${question.rows[index]} · ${option}` : option;
         }).filter(Boolean).join(' | ') : answer;
-        sheetRows[1].rows.push([...identity, 'Examen', attempt.version, attempt.number, attempt.submittedAt || attempt.startedAt,
+        sheetRows[1].rows.push([...identity, attempt.title, attempt.version, attempt.number, attempt.submittedAt || attempt.startedAt,
           question.prompt, response, question.points, 'earned' in question ? question.earned : null,
           'reinforcement' in question ? question.reinforcement : '', attempt.status, '']);
       }

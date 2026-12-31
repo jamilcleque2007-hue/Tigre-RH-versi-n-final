@@ -222,6 +222,7 @@ export interface Participant {
   motivo_no_apt?: string;
   comentario_aptitud_ojt?: string;
   motivo_no_apt_ojt?: string;
+  evaluaciones?: Record<string, import('../backend/src/services/examTypes').ExamGrade>;
   evaluacion_nota?: number | null;
   observacion_evaluacion?: string;
 

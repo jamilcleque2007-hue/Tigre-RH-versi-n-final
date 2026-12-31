@@ -2715,6 +2715,10 @@ export default function App() {
                   onSaveAttendanceShift={handleSaveAttendanceShift}
                   onBulkAttendance={handleBulkAttendance}
                   onRequestReopen={handleRequestReopen}
+                  onGradeSaved={(id, { evaluaciones, evaluacion_nota, observacion_evaluacion }) => {
+                    setParticipants(previous => previous.map(person => person.id === id
+                      ? { ...person, evaluaciones, evaluacion_nota, observacion_evaluacion } : person));
+                  }}
                   onUpdateParticipantOutcome={handleUpdateParticipantOutcome}
                   onUpdateParticipantDetails={handleUpdateParticipantDetails}
                   onDeleteParticipant={handleDeleteParticipant}

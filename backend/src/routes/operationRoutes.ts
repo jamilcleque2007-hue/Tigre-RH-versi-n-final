@@ -4,6 +4,12 @@ import { planShiftContinuations, shiftId } from '../services/attendanceShiftPoli
 import { z } from 'zod';
 import { adminStorage } from '../firebaseAdmin.js';
 import { dataDb as adminDb, DELETE_FIELD } from '../hybridDb.js';
+import { CertificationError, withCertificationTransaction } from '../services/certificationStore.js';
+import { ensureCertificationAssessmentSchema } from '../services/certificationAssessmentSchema.js';
+import { resolveCertificationCampaign } from '../services/certificationPolicy.js';
+import { examIdSchema } from '../services/certificationAssessmentPolicy.js';
+import { listExams, recordExamGrade } from '../services/certificationExamCatalog.js';
+import { passedExams, standardExams } from '../services/examTypes.js';
 import { saveParticipantDetails } from '../services/participantDocumentService.js';
 import { hasCampaignOjt, isInitialOnlyCampaign, isDayFiveSurveyEligible } from '../services/trainingSchedule.js';
 import { isAttendanceMinutesOpen, peruAttendanceMinutes, isOperationalOjtClosed } from '../services/attendancePolicy.js';
@@ -16,7 +22,7 @@ import {
 import {
   type AuthenticatedRequest,
   requireAuth,
-  requireRole,
+  requireRole, requireWritableModule,
 } from '../utils/authMiddleware.js';
 
 const router = Router();
@@ -522,7 +528,7 @@ router.put(
       const alreadyConfirmed = participant.data()?.estado_alta === 'Alta confirmada';
       if (!alreadyConfirmed && (participant.data()?.training_session_id !== parsed.data.training_session_id ||
           !isDayFiveSurveyEligible({ ...participant.data(), id: participant.id }, records.docs.map((doc) => doc.data())))) {
-        res.status(409).json({ message: 'El alta requiere asistencia D5 y resultado Apto.' });
+        res.status(409).json({ message: 'El alta requiere asistencia D5, resultado Apto y ningún examen desaprobado.' });
         return;
       }
     }
@@ -581,6 +587,57 @@ router.put(
   (req: AuthenticatedRequest, res: Response) => saveRecruiterDetails(req, res),
 );
 
+router.get('/sessions/:id/exams', requireAuth, requireRole(['Administrador', 'Formador', 'Analista', 'Coordinador', 'Sistemas', 'Reclutador']),
+  async (req: AuthenticatedRequest, res: Response) => {
+    if (!(await ownsSession(req, req.params.id))) {
+      res.status(403).json({ message: 'Generación no disponible.' });
+      return;
+    }
+    const session = await adminDb.collection('sessions').doc(req.params.id).get();
+    const data = session.data();
+    const campaign = resolveCertificationCampaign(data?.campaña || data?.campana);
+    await ensureCertificationAssessmentSchema();
+    res.json(campaign ? await withCertificationTransaction(client => listExams(client, campaign)) : standardExams);
+  });
+
+const evaluationPatch = z.object({
+  generationId: z.string().min(1), examId: examIdSchema,
+  score: z.number().min(0).max(20).nullable().optional(),
+  observation: z.string().trim().max(3000).optional(),
+}).strict().refine(data => data.score !== undefined || data.observation !== undefined);
+
+router.put('/participants/:id/evaluation', requireAuth, requireRole(['Administrador', 'Formador', 'Analista']),
+  requireWritableModule('formacion:asistencia'), async (req: AuthenticatedRequest, res: Response) => {
+    const patch = evaluationPatch.safeParse(req.body);
+    if (!patch.success) {
+      res.status(422).json({ message: 'Revisa el examen y la nota de 0 a 20.' });
+      return;
+    }
+    const { generationId, examId, score, observation } = patch.data;
+    const session = (await adminDb.collection('sessions').doc(generationId).get()).data();
+    if (!session || (req.user!.rol !== 'Administrador' && !isInitialTrainer(session, req.user!.uid))) {
+      res.status(403).json({ message: 'No puedes calificar esta generación.' });
+      return;
+    }
+    const campaign = resolveCertificationCampaign(session.campaña || session.campana);
+    try {
+      await ensureCertificationAssessmentSchema();
+      const update = await withCertificationTransaction(async client => {
+        const options = campaign ? await listExams(client, campaign) : standardExams;
+        if (!options.some(exam => exam.id === examId)) throw new CertificationError(422, 'Examen no disponible.');
+        return recordExamGrade(client, req.user!.uid, generationId, req.params.id, examId, {
+          score: score == null ? score : Number(score.toFixed(2)), observation,
+        });
+      });
+      const participant = await adminDb.collection('participants').doc(req.params.id).get();
+      await syncOjtSurveyForEligibleParticipant({ ...participant.data(), id: req.params.id }, session, req.user!.uid);
+      res.json({ ok: true, ...update });
+    } catch (error) {
+      if (!(error instanceof CertificationError)) throw error;
+      res.status(error.status).json({ message: error.message });
+    }
+  });
+
 router.put(
   '/participants/:id',
   requireAuth,
@@ -597,6 +654,22 @@ router.put(
     }
     const currentParticipant = await adminDb.collection('participants').doc(req.params.id).get();
     const currentData = currentParticipant.data();
+    const advancing = (parsed.data.resultado_formacion === 'Apto' && currentData?.resultado_formacion !== 'Apto') ||
+      (parsed.data.resultado_formacion_ojt === 'Apto' && currentData?.resultado_formacion_ojt !== 'Apto') ||
+      (parsed.data.estado_final === 'Pendiente de alta' && currentData?.estado_final !== 'Pendiente de alta') ||
+      (parsed.data.estado_alta === 'Alta confirmada' && currentData?.estado_alta !== 'Alta confirmada');
+    if (advancing && !passedExams(currentData ?? {})) {
+      res.status(409).json({ message: 'Se requiere una nota de 16 o más en cada examen calificado para continuar.' });
+      return;
+    }
+    // A stale attendance row must never overwrite an exam submission.
+    delete parsed.data.evaluaciones;
+    if (currentParticipant.exists) {
+      delete parsed.data.evaluacion_nota;
+      if (currentData.evaluaciones || currentData.observacion_evaluacion || !parsed.data.observacion_evaluacion) {
+        delete parsed.data.observacion_evaluacion;
+      }
+    }
     if (currentParticipant.exists && parsed.data.dni !== undefined && String(parsed.data.dni).trim() !== String(currentData.dni ?? '').trim()) {
       if (!['Administrador', 'Coordinador'].includes(req.user!.rol) ||
         req.user!.module_view_only.includes('formacion:asistencia')) {
@@ -628,8 +701,6 @@ router.put(
       const sessionData = session.data();
       const allowed: Record<string, unknown> = {};
       if (isInitialTrainer(sessionData, req.user!.uid)) {
-        allowed.evaluacion_nota = parsed.data.evaluacion_nota;
-        allowed.observacion_evaluacion = parsed.data.observacion_evaluacion;
         allowed.resultado_formacion = parsed.data.resultado_formacion;
         allowed.comentario_aptitud = parsed.data.comentario_aptitud;
         allowed.motivo_no_apt = parsed.data.motivo_no_apt;

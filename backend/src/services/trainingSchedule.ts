@@ -1,3 +1,5 @@
+import { examResult, type EnrollmentGrades } from './examTypes.js';
+
 const campaignKey = (campaign: unknown) => String(campaign || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
 export const isHiddenFormationCampaign = (campaign: unknown) => ['equifax', 'fija'].includes(campaignKey(campaign));
@@ -10,9 +12,9 @@ export const hasCampaignOjt = (_campaign: unknown) => false;
 export const getScheduledTrainingDays = (_campaign: unknown): 5 | 10 => 5;
 
 export const isDayFiveSurveyEligible = (
-  participant: { id?: unknown; training_session_id?: unknown; resultado_formacion?: unknown },
+  participant: EnrollmentGrades & { id?: unknown; training_session_id?: unknown; resultado_formacion?: unknown },
   attendance: Array<{ participant_id?: unknown; training_session_id?: unknown; dia?: unknown; estado_asistencia?: unknown }>,
-) => participant.resultado_formacion === 'Apto' && !attendance.some((record) =>
+) => participant.resultado_formacion === 'Apto' && !examResult(participant).failed && !attendance.some((record) =>
   record.participant_id === participant.id && record.training_session_id === participant.training_session_id &&
   Number(record.dia) >= 1 && Number(record.dia) <= 5 && ['Baja', 'Desistió'].includes(String(record.estado_asistencia))) &&
   attendance.some((record) =>

@@ -13,7 +13,9 @@ test('attendance displays stored pending marks instead of a false withdrawal', a
     plugins: [{ name: 'no-network', setup(builder) {
       builder.onResolve({ filter: /services\/operationService$/ }, () => ({ path: 'operations', namespace: 'stub' }));
       builder.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents:
-        'export const getParticipantCvUrlRemote = () => {}; export const uploadParticipantCvRemote = () => {};', loader: 'js' }));
+        'export const getParticipantCvUrlRemote = () => {}; export const uploadParticipantCvRemote = () => {};' +
+        'export const getAttendanceEvidenceRemote = () => {}; export const getSessionExams = async () => [];' +
+        'export const saveExamGrade = async () => ({});', loader: 'js' }));
     } }],
   });
   const module = { exports: {} as any };

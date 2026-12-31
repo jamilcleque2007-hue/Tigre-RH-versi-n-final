@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { AssessmentQuestion, ExamAnswers } from '../../../backend/src/services/certificationAssessmentPolicy';
+import { examLabel, type ExamDetails, type ExamOption } from '../../../backend/src/services/examTypes';
+import { input, Field } from './CertificationUI';
 import { answerLabels, decisions } from './conformityOptions';
 import { certificationAccessRequest, type AccessParticipant } from './accessRequest';
 
 type Question = Omit<AssessmentQuestion, 'key' | 'reviewGuide' | 'reinforcement'>;
 export type Declaration = { version: number | null; text: string; topics: string[]; commonCount: number };
 export type PreviewContent =
-  | { kind: 'exam'; version: number | null; questions: Question[]; settings?: Exam['settings']; blockers?: string[] }
+  | { kind: 'exam'; details?: ExamDetails; exams?: ExamOption[]; version: number | null; questions: Question[]; settings?: Exam['settings']; blockers?: string[] }
   | ({ kind: 'conformity' } & Declaration);
 interface Attempt {
   id: string;
@@ -20,6 +22,7 @@ interface Attempt {
   status: string;
 }
 interface Exam {
+  details: ExamDetails;
   participant: AccessParticipant;
   attempt: Attempt | null;
   canStart: boolean;
@@ -90,7 +93,55 @@ function QuestionInput({ question, value, onChange }: {
   );
 }
 
-function ExamForm({ initial, path, token, dni }: { initial: Exam; path: string; token: string; dni: string }) {
+function ExamIntro({ details }: { details: ExamDetails }) {
+  return <div className="space-y-2 break-words">
+    <h3 className="text-base font-bold text-violet-800">{details.title}</h3>
+    {details.description && <p className="whitespace-pre-wrap text-sm text-slate-700">{details.description}</p>}
+    {details.image && <img className="mx-auto max-h-96 max-w-full rounded-xl object-contain" src={details.image} alt="Imagen del examen" />}
+    {details.link && /^https?:\/\//i.test(details.link) && <a href={details.link} target="_blank" rel="noopener noreferrer"
+      className="inline-block text-sm font-semibold text-indigo-700 underline">Abrir enlace adjunto</a>}
+    <p className="text-xs text-slate-600">Nota mínima aprobatoria · 16/20</p>
+  </div>;
+}
+
+function ExamChooser({ options, path, token, dni }: { options: ExamOption[]; path: string; token: string; dni: string }) {
+  const [examId, setExamId] = useState('');
+  const [exam, setExam] = useState<Exam>();
+  const [locked, setLocked] = useState(false);
+  const [error, setError] = useState('');
+  const choose = async (id: string) => {
+    setError('');
+    setExamId(id);
+    setExam(undefined);
+    if (!id) return;
+    setLocked(true);
+    try {
+      const selected = await certificationAccessRequest<Exam>(path + '?examId=' + id, { token, dni });
+      setExam(selected);
+      setLocked(!!selected.attempt && !selected.attempt.submittedAt);
+    } catch (failure) {
+      setExamId('');
+      setLocked(false);
+      setError(errorMessage(failure));
+    }
+  };
+  if (!options.length) return <p>No hay exámenes publicados para esta campaña.</p>;
+  return <div className="space-y-4">
+    <Field label="Selecciona el examen que vas a rendir">
+      <select className={input} value={examId} disabled={locked} onChange={event => void choose(event.target.value)}>
+        <option value="">Selecciona un examen</option>
+        {options.map(item => <option key={item.id} value={item.id}>{examLabel(item.id, item.title)}</option>)}
+      </select>
+    </Field>
+    {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
+    {locked && !exam && <p role="status">Cargando examen…</p>}
+    {exam && <ExamForm initial={exam} path={path} token={token} dni={dni} examId={examId} onLock={setLocked} />}
+  </div>;
+}
+
+function ExamForm({ initial, path, token, dni, examId, onLock }: {
+  initial: Exam; path: string; token: string; dni: string; examId: string; onLock: (locked: boolean) => void;
+}) {
   const [exam, setExam] = useState(initial);
   const [answers, setAnswers] = useState<ExamAnswers>(initial.attempt?.answers ?? {});
   const [error, setError] = useState('');
@@ -103,6 +154,7 @@ function ExamForm({ initial, path, token, dni }: { initial: Exam; path: string; 
   const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
   const attempt = exam.attempt;
   const active = !!attempt && !attempt.submittedAt;
+  useEffect(() => onLock(active || busy), [active, busy, onLock]);
   const deadline = active && attempt.deadlineAt ? new Date(attempt.deadlineAt).getTime() : null;
   const remaining = deadline === null ? null : Math.max(0, Math.ceil((deadline - clock) / 1000));
 
@@ -117,7 +169,7 @@ function ExamForm({ initial, path, token, dni }: { initial: Exam; path: string; 
     expiryChecked.current = true;
     void saveQueue.current
       .catch(() => undefined)
-      .then(() => certificationAccessRequest<Exam>(path, { token, dni }))
+      .then(() => certificationAccessRequest<Exam>(path + '?examId=' + examId, { token, dni }))
       .then((value) => {
         clockOffset.current = serverOffset(value);
         setClock(Date.now() + clockOffset.current);
@@ -126,7 +178,7 @@ function ExamForm({ initial, path, token, dni }: { initial: Exam; path: string; 
         setDirty(false);
       })
       .catch((error) => setError(errorMessage(error)));
-  }, [active, dni, path, remaining, token]);
+  }, [active, dni, examId, path, remaining, token]);
 
   useEffect(() => {
     if (!attempt || !active || !dirty || busy || remaining === 0) return;
@@ -146,7 +198,7 @@ function ExamForm({ initial, path, token, dni }: { initial: Exam; path: string; 
     setBusy(true);
     setError('');
     try {
-      const value = await certificationAccessRequest<Exam>(`${path}/start`, { token, dni, method: 'POST' });
+      const value = await certificationAccessRequest<Exam>(`${path}/start?examId=${examId}`, { token, dni, method: 'POST' });
       expiryChecked.current = false;
       clockOffset.current = serverOffset(value);
       setClock(Date.now() + clockOffset.current);
@@ -175,6 +227,7 @@ function ExamForm({ initial, path, token, dni }: { initial: Exam; path: string; 
   return (
     <section className="glass-card space-y-4 rounded-2xl p-5 sm:p-6">
       <h2 className="text-lg font-bold text-slate-900">{exam.participant.name}</h2>
+      <ExamIntro details={exam.details} />
       {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
       {attempt?.submittedAt && (
         <p className="rounded-lg bg-indigo-50 p-3 text-sm font-semibold text-indigo-950">
@@ -233,6 +286,7 @@ export function PreviewSheet({ content }: { content: PreviewContent }) {
   const [answers, setAnswers] = useState<ExamAnswers>({});
   return <section className="glass-card space-y-4 rounded-2xl p-5 sm:p-6">
     <h2 className="text-lg font-bold text-slate-900">Postulante de prueba</h2>
+    {content.kind === 'exam' && content.details && <ExamIntro details={content.details} />}
     {content.kind === 'conformity' ? <DeclarationSheet declaration={content} />
       : content.questions.length ? <ExamSheet questions={content.questions} version={content.version} answers={answers}
         remaining={content.settings?.durationMinutes ? content.settings.durationMinutes * 60 : null}
@@ -319,7 +373,7 @@ function DeclarationSheet({ declaration, onSubmit, busy }: {
 }
 
 export default function ExecutiveCertificationForms({ kind, token }: { kind: 'exam' | 'conformity'; token: string }) {
-  const [identity, setIdentity] = useState<{ dni: string; form: Exam | Conformity }>();
+  const [identity, setIdentity] = useState<{ dni: string; form: ExamOption[] | Conformity }>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const path = `/public/${kind}`;
@@ -327,14 +381,14 @@ export default function ExecutiveCertificationForms({ kind, token }: { kind: 'ex
     setError('');
     setBusy(true);
     try {
-      const form = await certificationAccessRequest<Exam | Conformity>(path, { token, dni: document });
+      const form = await certificationAccessRequest<ExamOption[] | Conformity>(kind === 'exam' ? path + '/options' : path, { token, dni: document });
       setIdentity({ dni: document, form });
     } catch (error) { setError(errorMessage(error)); }
     finally { setBusy(false); }
   };
   if (identity) {
-    return kind === 'exam' ? <ExamForm initial={identity.form as Exam} path={path} token={token} dni={identity.dni} />
-      : <ConformityForm initial={identity.form as Conformity} path={path} token={token} dni={identity.dni} />;
+    return Array.isArray(identity.form) ? <ExamChooser options={identity.form} path={path} token={token} dni={identity.dni} />
+      : <ConformityForm initial={identity.form} path={path} token={token} dni={identity.dni} />;
   }
   return <IdentitySheet identify={identify} busy={busy} error={error} />;
 }

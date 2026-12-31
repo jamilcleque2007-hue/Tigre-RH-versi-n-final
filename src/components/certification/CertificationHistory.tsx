@@ -8,6 +8,8 @@ import { GenerationSummary } from './CertificationActions';
 export const criterionNames = certificationRubric.map(({ item }) => item);
 
 interface ExamAttempt {
+  title: string;
+  examId: string;
   id: string;
   version: number;
   number: number;
@@ -130,7 +132,7 @@ export default function CertificationHistory({ person, permissions, onClose, onC
           {!attempts.length && !historic.length && <p className="text-sm text-slate-500">Aún no se registra un examen.</p>}
           {attempts.map((attempt) => <details key={attempt.id} className="space-y-2 rounded-xl border border-slate-200 p-3">
             <summary className="cursor-pointer text-sm font-medium text-violet-900">
-              Intento {attempt.number} · Versión {attempt.version} · {scoresLabel(attempt.total)} · {formatTime(attempt.submittedAt || attempt.startedAt)}
+              {attempt.title} · Intento {attempt.number} · Versión {attempt.version} · {scoresLabel(attempt.total)} · {formatTime(attempt.submittedAt || attempt.startedAt)}
             </summary>
             {attempt.status && <p className="text-xs text-slate-600">{attempt.status}</p>}
             {attempt.submittedAt && (attempt.questions || []).map((question) => <div key={question.id} className="border-t border-slate-100 pt-2 text-xs">
@@ -141,14 +143,14 @@ export default function CertificationHistory({ person, permissions, onClose, onC
             </div>)}
             {permissions.editExams && <ManualReview attempt={attempt} busy={busy} onSubmit={(scores, comment) =>
               update(`/attempts/${encodeURIComponent(attempt.id)}/review`, { scores, comment }, 'Calificación guardada.')} />}
+            {permissions.manageLinks && entry.participant.current && attempt.total != null && !attempts.some(other => other.examId === attempt.examId && other.number > attempt.number) && <Recovery participant={entry.participant} busy={busy} onSubmit={(item, reason) =>
+              update(`/enrollments/${encodeURIComponent(item.id)}/recovery?examId=${attempt.examId}`, { generationId: item.generationId, reason }, 'Recuperación autorizada.')} />}
           </details>)}
           {historic.map((record, index) => <div key={record.origin + index} className="rounded-xl border border-slate-200 p-2.5 text-sm">
             <p className="font-medium">{record.origin} · {record.occurredOn}</p>
             <p className="text-xs text-slate-600">{record.content.score ?? 'Sin nota'}{record.content.maxScore != null ? ` de ${record.content.maxScore}` : ''} · Importado {formatTime(record.importedAt)}</p>
             {record.content.detail != null && <p className="whitespace-pre-wrap break-words text-xs">{typeof record.content.detail === 'string' ? record.content.detail : JSON.stringify(record.content.detail)}</p>}
           </div>)}
-          {permissions.manageLinks && entry.participant.current && !!attempts.length && <Recovery participant={entry.participant} busy={busy} onSubmit={(item, reason) =>
-            update(`/enrollments/${encodeURIComponent(item.id)}/recovery`, { generationId: item.generationId, reason }, 'Recuperación autorizada.')} />}
         </section>
         <section className="space-y-2">
           <h3 className="text-sm font-bold">Conformidades</h3>

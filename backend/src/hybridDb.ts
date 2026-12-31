@@ -123,7 +123,7 @@ const readDocumentData = async (
   return current && !current.is_deleted ? current.payload : undefined;
 };
 
-const writeDocumentData = async (
+export const writeDocumentData = async (
   collectionName: string,
   documentId: string,
   data: Data,

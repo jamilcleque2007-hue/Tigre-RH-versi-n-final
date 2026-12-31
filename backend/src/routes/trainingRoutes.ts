@@ -113,7 +113,7 @@ router.post('/:sessionId/assign-ojt', requireAuth, async (req: AuthenticatedRequ
           Number(attendance.payload.dia) <= 5 &&
           isInitialPhaseDropout(attendance.payload.estado_asistencia)))
       .map((row: { document_id: string }) => row.document_id);
-    if (eligibleIds.length === 0) throw Object.assign(new Error('No hay participantes con nota final mayor o igual a 16 habilitados para OJT.'), { status: 409 });
+    if (eligibleIds.length === 0) throw Object.assign(new Error('Para pasar a OJT se requiere una nota de 16 o más en cada examen calificado.'), { status: 409 });
 
     const existing = session.ojt_module_id
       ? await client.query(`SELECT payload FROM tigre_rh.current_documents WHERE collection_name = 'ojt_modules' AND document_id = $1 AND is_deleted = FALSE`, [session.ojt_module_id])

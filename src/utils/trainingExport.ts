@@ -1,3 +1,4 @@
+import { examResult } from '../../backend/src/services/examTypes';
 import * as XLSX from 'xlsx';
 import { shiftAttendanceColumns, dailyAttendance } from './attendanceShifts';
 import type { TrainingSession, OjtModule, Participant, AttendanceRecord, OperationConfirmation } from '../types';
@@ -36,7 +37,7 @@ export const buildTrainingWorkbook = (
     return [session.campaña || '', session.generation_code || session.nombre_generacion || '',
       `${person.nombres || ''} ${person.apellidos || ''}`.trim(), ...Object.values(shiftAttendanceColumns(attendance, session.id, person.id)),
       states.some((state) => key(String(state)) === 'desistio') ? 'Sí' : 'No',
-      [...new Set(reasons.length ? reasons : person.motivo_desercion ? [person.motivo_desercion] : [])].join('; '), outcome === 'Marcar' ? '' : outcome || '', person.evaluacion_nota ?? '', person.puesto ?? ''];
+      [...new Set(reasons.length ? reasons : person.motivo_desercion ? [person.motivo_desercion] : [])].join('; '), outcome === 'Marcar' ? '' : outcome || '', person.evaluaciones ? examResult(person).average ?? '' : person.evaluacion_nota ?? '', person.puesto ?? ''];
   }).sort((a, b) => String(a[0]).localeCompare(String(b[0]), 'es') || String(a[1]).localeCompare(String(b[1]), 'es'));
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([TRAINING_EXPORT_HEADERS, ...rows]), 'Postulantes');
